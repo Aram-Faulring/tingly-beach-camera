@@ -64,10 +64,20 @@ export async function POST(request: NextRequest) {
     // 1. Update Admin Configuration (e.g. Email settings)
     if (action === 'update_config') {
       const { emailRecipient, emailAlertsEnabled, minConfidenceThreshold } = body;
+      if (typeof emailRecipient === 'string' && emailRecipient.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRecipient.trim())) {
+        return NextResponse.json(
+          { success: false, error: 'Invalid emailRecipient format' },
+          { status: 400 }
+        );
+      }
+      const clampedThreshold =
+        typeof minConfidenceThreshold === 'number' && Number.isFinite(minConfidenceThreshold)
+          ? Math.min(1, Math.max(0, minConfidenceThreshold))
+          : undefined;
       const updated = updateAdminConfig({
-        ...(typeof emailRecipient === 'string' ? { emailRecipient } : {}),
+        ...(typeof emailRecipient === 'string' ? { emailRecipient: emailRecipient.trim() } : {}),
         ...(typeof emailAlertsEnabled === 'boolean' ? { emailAlertsEnabled } : {}),
-        ...(typeof minConfidenceThreshold === 'number' ? { minConfidenceThreshold } : {}),
+        ...(clampedThreshold !== undefined ? { minConfidenceThreshold: clampedThreshold } : {}),
       });
 
       return NextResponse.json({
@@ -80,6 +90,24 @@ export async function POST(request: NextRequest) {
     // 2. Hardware Actuator Commands
     if (action === 'actuator') {
       const { command, angle, ledColor } = body;
+      if (command !== 'reset_servos' && command !== 'deploy_servos' && command !== 'set_leds') {
+        return NextResponse.json(
+          { success: false, error: 'Invalid actuator command' },
+          { status: 400 }
+        );
+      }
+      if (angle !== undefined && (typeof angle !== 'number' || !Number.isFinite(angle) || angle < 0 || angle > 180)) {
+        return NextResponse.json(
+          { success: false, error: 'Angle must be a number between 0 and 180' },
+          { status: 400 }
+        );
+      }
+      if (ledColor !== undefined && ledColor !== 'green' && ledColor !== 'yellow' && ledColor !== 'red') {
+        return NextResponse.json(
+          { success: false, error: 'Invalid ledColor' },
+          { status: 400 }
+        );
+      }
       const cmd = queueDeviceCommand(command, { angle, ledColor });
 
       // Dispatch to shared cloud queue so the physical Raspberry Pi daemon executes it
@@ -87,6 +115,7 @@ export async function POST(request: NextRequest) {
         await fetch('https://api.restful-api.dev/objects/ff808181a09d98f701a1f6f5bf537d79', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(5000),
           body: JSON.stringify({
             name: 'tingley_command_queue',
             data: {

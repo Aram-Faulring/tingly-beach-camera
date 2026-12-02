@@ -186,9 +186,15 @@ export function getIncidentById(id: string): Incident | undefined {
   return getIncidents().find((inc) => inc.id === id);
 }
 
+const MAX_INCIDENTS = 200;
+const MAX_DEVICE_COMMANDS = 100;
+
 export function addIncident(incident: Incident): Incident {
   const incidents = getIncidents();
   incidents.unshift(incident);
+  if (incidents.length > MAX_INCIDENTS) {
+    incidents.length = MAX_INCIDENTS;
+  }
   
   // Update telemetry servo and LED status
   const telemetry = getTelemetry();
@@ -246,6 +252,9 @@ export function queueDeviceCommand(command: string, params?: Record<string, unkn
     timestamp: new Date().toISOString(),
   };
   global.__tingley_device_commands.push(cmd);
+  if (global.__tingley_device_commands.length > MAX_DEVICE_COMMANDS) {
+    global.__tingley_device_commands.shift();
+  }
   return cmd;
 }
 
