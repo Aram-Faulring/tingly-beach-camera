@@ -17,7 +17,48 @@ export async function POST(request: NextRequest) {
       return authError;
     }
 
-    const updated = updateTelemetry(body);
+    const allowedUpdates: Record<string, unknown> = {};
+    const stringFields = ['powerSource', 'wifiSsid'] as const;
+    const numberFields = [
+      'uptimeHours',
+      'voltageV',
+      'cpuTempC',
+      'cpuUsagePct',
+      'memoryUsageMb',
+      'memoryTotalMb',
+      'wifiSignalDbm',
+    ] as const;
+
+    if (typeof body.online === 'boolean') allowedUpdates.online = body.online;
+    for (const field of stringFields) {
+      if (typeof body[field] === 'string') allowedUpdates[field] = body[field];
+    }
+    for (const field of numberFields) {
+      if (typeof body[field] === 'number' && Number.isFinite(body[field])) {
+        allowedUpdates[field] = body[field];
+      }
+    }
+    if (body.cameraStatus === 'ready' || body.cameraStatus === 'capturing' || body.cameraStatus === 'error') {
+      allowedUpdates.cameraStatus = body.cameraStatus;
+    }
+    if (body.pirSensorStatus === 'idle' || body.pirSensorStatus === 'triggered') {
+      allowedUpdates.pirSensorStatus = body.pirSensorStatus;
+    }
+    if (
+      Array.isArray(body.servoAngles) &&
+      body.servoAngles.length === 2 &&
+      body.servoAngles.every((a: unknown) => typeof a === 'number' && Number.isFinite(a) && a >= 0 && a <= 180)
+    ) {
+      allowedUpdates.servoAngles = body.servoAngles as [number, number];
+    }
+    if (body.ledState && typeof body.ledState === 'object') {
+      const { green, yellow, red } = body.ledState as Record<string, unknown>;
+      if (typeof green === 'boolean' && typeof yellow === 'boolean' && typeof red === 'boolean') {
+        allowedUpdates.ledState = { green, yellow, red };
+      }
+    }
+
+    const updated = updateTelemetry(allowedUpdates);
     return NextResponse.json({
       success: true,
       telemetry: updated,
