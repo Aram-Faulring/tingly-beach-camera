@@ -341,7 +341,7 @@ class TingleyBeachSentinelDaemon:
                 "description": result["summary"],
                 "species": result.get("species"),
                 "confidence": result["confidence"],
-                "location": f"{LOCATION_NAME} ({ZONE_NAME})",
+                "location": f"{LOCATION_NAME} ({ZONE_NAME})" if ZONE_NAME else LOCATION_NAME,
                 "pondZone": "central_pond",
                 "imageBase64": image_payload,
                 "boundingBoxes": result.get("bounding_boxes", []),

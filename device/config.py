@@ -25,8 +25,8 @@ _load_env_file(os.path.join(os.path.dirname(__file__), ".env"))
 
 # Device & Location
 DEVICE_ID = os.getenv("DEVICE_ID", "tingley-pi4-01")
-LOCATION_NAME = "Tingley Beach - Albuquerque, NM"
-ZONE_NAME = "Children's & Model Boat Pond"
+LOCATION_NAME = os.getenv("LOCATION_NAME", "Tingley Beach").strip()
+ZONE_NAME = os.getenv("ZONE_NAME", "").strip()
 
 # Cloud Dashboard API
 DEFAULT_DASHBOARD_URL = "https://tingly-beach-camera-nj21.vercel.app"
