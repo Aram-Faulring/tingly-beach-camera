@@ -52,14 +52,14 @@ export function MetricsCards({ incidents, onFilterChange, activeFilter }: Metric
     },
     {
       id: 'routine_snapshot',
-      title: 'Hourly Baselines',
+      title: 'Routine Checks',
       value: routineSnapshots,
       icon: Clock,
       color: 'text-emerald-400',
       bgColor: 'bg-emerald-500/10',
       borderColor: 'border-emerald-500/20',
       activeBorder: 'ring-1 ring-emerald-400 bg-emerald-950/20',
-      description: 'Scheduled clear frames',
+      description: 'Clear motion captures',
     },
   ];
 
