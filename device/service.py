@@ -315,17 +315,12 @@ class TingleyBeachSentinelDaemon:
             logger.debug(f"Live frame push error: {e}")
 
     def _telemetry_and_stream_loop(self):
-        """Sends heartbeat every 10s and pushes a live snapshot every 20s."""
-        tick = 0
+        """Sends lightweight heartbeat and flushes cloud logs every 10s."""
         self.push_telemetry()
-        self.push_live_frame()
         while self.running:
             time.sleep(TELEMETRY_INTERVAL_SECONDS)
-            tick += 1
             self.push_telemetry()
             _cloud_log_handler.flush_to_cloud()
-            if tick % 2 == 0 and not self.lock.locked():
-                self.push_live_frame()
 
     def handle_motion_event(self):
         Thread(target=self._process_event, args=("pir_motion",)).start()
