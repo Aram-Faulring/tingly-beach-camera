@@ -5,10 +5,7 @@ import {
   Camera,
   WifiOff,
   Radio,
-  Cpu,
   RefreshCw,
-  Thermometer,
-  HardDrive,
 } from 'lucide-react';
 import { DeviceTelemetry, LiveCameraFrame } from '@/types/incident';
 
@@ -163,47 +160,13 @@ export function LiveCameraFeed({
             Edge Unit Telemetry
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-              <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                <Thermometer className="h-3.5 w-3.5 text-indigo-400" />
-                <span>CPU Temp</span>
-              </div>
-              <div className="mt-1 text-sm font-bold text-white font-mono">
-                {isOnline ? `${telemetry?.cpuTempC ?? 0}°C` : '--'}
-              </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+            <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
+              <Radio className="h-3.5 w-3.5 text-amber-400" />
+              <span>PIR Motion</span>
             </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-              <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                <Cpu className="h-3.5 w-3.5 text-sky-400" />
-                <span>CPU Load</span>
-              </div>
-              <div className="mt-1 text-sm font-bold text-white font-mono">
-                {isOnline ? `${telemetry?.cpuUsagePct ?? 0}%` : '--'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-              <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Memory</span>
-              </div>
-              <div className="mt-1 text-sm font-bold text-white font-mono">
-                {isOnline
-                  ? `${telemetry?.memoryUsageMb ?? 0}/${telemetry?.memoryTotalMb ?? 4096} MB`
-                  : '--'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-              <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                <Radio className="h-3.5 w-3.5 text-amber-400" />
-                <span>PIR Motion</span>
-              </div>
-              <div className="mt-1 text-sm font-bold text-white font-mono uppercase">
-                {isOnline ? telemetry?.pirSensorStatus || 'idle' : 'offline'}
-              </div>
+            <div className="mt-1 text-sm font-bold text-white font-mono uppercase">
+              {isOnline ? telemetry?.pirSensorStatus || 'idle' : 'offline'}
             </div>
           </div>
 
