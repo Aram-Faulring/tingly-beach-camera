@@ -25,6 +25,7 @@ from config import (
     DASHBOARD_TELEMETRY_URL,
     DASHBOARD_STREAM_URL,
     DASHBOARD_COMMANDS_URL,
+    DASHBOARD_LOGS_URL,
     API_KEY,
     HEARTBEAT_INTERVAL_SECONDS,
     TELEMETRY_INTERVAL_SECONDS,
@@ -39,6 +40,54 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("TingleyDaemon")
+
+
+class CloudLogHandler(logging.Handler):
+    """Buffers Pi logs and ships them in batches to /api/logs in the cloud."""
+
+    def __init__(self):
+        super().__init__(level=logging.INFO)
+        self._buffer = []
+        self._buf_lock = Lock()
+
+    def emit(self, record):
+        if not API_KEY:
+            return
+        try:
+            entry = {
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record.created)),
+                "level": record.levelname,
+                "logger": record.name,
+                "message": self.format(record),
+            }
+            with self._buf_lock:
+                self._buffer.append(entry)
+                if len(self._buffer) > 50:
+                    self._buffer = self._buffer[-50:]
+        except Exception:
+            pass
+
+    def flush_to_cloud(self):
+        if not API_KEY:
+            return
+        with self._buf_lock:
+            if not self._buffer:
+                return
+            batch = self._buffer[:]
+            self._buffer.clear()
+        try:
+            requests.post(
+                DASHBOARD_LOGS_URL,
+                json={"deviceId": DEVICE_ID, "entries": batch},
+                headers={"Content-Type": "application/json", "x-api-key": API_KEY},
+                timeout=4,
+            )
+        except Exception:
+            pass
+
+
+_cloud_log_handler = CloudLogHandler()
+logging.getLogger().addHandler(_cloud_log_handler)
 
 
 def _read_pi_system_metrics():
@@ -274,6 +323,7 @@ class TingleyBeachSentinelDaemon:
             time.sleep(TELEMETRY_INTERVAL_SECONDS)
             tick += 1
             self.push_telemetry()
+            _cloud_log_handler.flush_to_cloud()
             if tick % 2 == 0 and not self.lock.locked():
                 self.push_live_frame()
 

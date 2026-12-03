@@ -22,12 +22,23 @@ const KEY_TELEMETRY = `${REDIS_PREFIX}:telemetry`;
 const KEY_LIVE_FRAME = `${REDIS_PREFIX}:live_frame`;
 const KEY_ADMIN_CONFIG = `${REDIS_PREFIX}:admin_config`;
 const KEY_COMMANDS = `${REDIS_PREFIX}:commands`;
+const KEY_LOGS = `${REDIS_PREFIX}:logs`;
 
 const MAX_INCIDENTS = 50;
 const MAX_DEVICE_COMMANDS = 50;
+const MAX_LOGS = 150;
 const MAX_INCIDENT_STORE_BYTES = 850_000;
 export const HEARTBEAT_TIMEOUT_MS = 45_000;
 export const LIVE_FRAME_FRESH_MS = 120_000;
+
+export interface DeviceLogEntry {
+  id: string;
+  timestamp: string;
+  level: string;
+  logger: string;
+  message: string;
+  deviceId: string;
+}
 
 declare global {
   var __tingley_redis_client: Redis | undefined;
@@ -36,6 +47,7 @@ declare global {
   var __tingley_live_frame: LiveCameraFrame | null | undefined;
   var __tingley_admin_config: AdminConfig | undefined;
   var __tingley_device_commands: DeviceCommand[] | undefined;
+  var __tingley_device_logs: DeviceLogEntry[] | undefined;
 }
 
 function getRedisClient(): Redis | null {
@@ -339,4 +351,21 @@ export async function consumePendingDeviceCommands(): Promise<DeviceCommand[]> {
     await writeJson(KEY_COMMANDS, []);
   }
   return returned;
+}
+
+export async function getDeviceLogs(): Promise<DeviceLogEntry[]> {
+  const stored = await readJson<DeviceLogEntry[]>(KEY_LOGS);
+  if (Array.isArray(stored)) {
+    global.__tingley_device_logs = stored;
+    return stored;
+  }
+  return global.__tingley_device_logs || [];
+}
+
+export async function addDeviceLogs(entries: DeviceLogEntry[]): Promise<DeviceLogEntry[]> {
+  const existing = await getDeviceLogs();
+  const next = [...entries, ...existing].slice(0, MAX_LOGS);
+  global.__tingley_device_logs = next;
+  await writeJson(KEY_LOGS, next);
+  return next;
 }
