@@ -1,13 +1,11 @@
 'use client';
 
 import React from 'react';
-import { Camera, Lock, RefreshCw, Zap, RotateCw, Activity, Cpu } from 'lucide-react';
+import { Camera, Lock, RefreshCw, RotateCw, Activity, Cpu } from 'lucide-react';
 import { DeviceTelemetry } from '@/types/incident';
 
 interface NavbarProps {
   telemetry: DeviceTelemetry | null;
-  isSimulatedMode: boolean;
-  onToggleSimulatedMode: () => void;
   onOpenAdmin: () => void;
   onRefresh: () => void;
   isRefreshing: boolean;
@@ -15,8 +13,6 @@ interface NavbarProps {
 
 export function Navbar({
   telemetry,
-  isSimulatedMode,
-  onToggleSimulatedMode,
   onOpenAdmin,
   onRefresh,
   isRefreshing,
@@ -24,7 +20,7 @@ export function Navbar({
   const servoAngle = telemetry?.servoAngles?.[0] ?? 0;
   const isServoAlert = servoAngle >= 90;
   const leds = telemetry?.ledState || { green: true, yellow: false, red: false };
-  const isOnline = isSimulatedMode || Boolean(telemetry?.online);
+  const isOnline = Boolean(telemetry?.online);
   const cpuTempDisplay = isOnline && telemetry?.cpuTempC ? `${telemetry.cpuTempC}°C` : '--°C';
 
   return (
@@ -40,31 +36,24 @@ export function Navbar({
               <h1 className="text-base font-bold tracking-tight text-white sm:text-lg">
                 Tingley Beach Sentinel
               </h1>
-              {isSimulatedMode ? (
-                <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  ⚡ Edge Simulator Active
-                </span>
-              ) : (
+              <span
+                className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
+                  isOnline
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                }`}
+              >
                 <span
-                  className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
-                    telemetry?.online
-                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                      : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
                   }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      telemetry?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
-                    }`}
-                  />
-                  {telemetry?.online
-                    ? telemetry.isSimulator
-                      ? 'Mac Simulator Online'
-                      : 'Live Edge Pi 4'
-                    : 'Edge Pi Offline'}
-                </span>
-              )}
+                />
+                {isOnline
+                  ? telemetry?.isSimulator
+                    ? 'Mac Simulator Online'
+                    : 'Live Edge Pi 4'
+                  : 'Edge Pi Offline'}
+              </span>
             </div>
             <p className="text-xs text-slate-400">
               Autonomous Wildlife & Lake Sentinel • Albuquerque, NM
@@ -132,23 +121,8 @@ export function Navbar({
           </div>
         </div>
 
-        {/* Action Controls: Simulated Mode Toggle, Refresh, Admin */}
+        {/* Action Controls: Refresh, Admin */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          <button
-            onClick={onToggleSimulatedMode}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition shadow-sm ${
-              isSimulatedMode
-                ? 'border-amber-500/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 ring-1 ring-amber-400/40'
-                : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-            }`}
-            title={
-              isSimulatedMode ? 'Switch to Live Edge Pi feed' : 'Switch to Interactive Edge Simulator'
-            }
-          >
-            <Zap className={`h-3.5 w-3.5 ${isSimulatedMode ? 'text-amber-400' : 'text-slate-400'}`} />
-            <span>{isSimulatedMode ? 'Simulator Active' : 'Run Simulator'}</span>
-          </button>
-
           <button
             onClick={onRefresh}
             disabled={isRefreshing}

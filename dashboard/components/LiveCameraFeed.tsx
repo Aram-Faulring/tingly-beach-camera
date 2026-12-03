@@ -6,7 +6,6 @@ import {
   WifiOff,
   Radio,
   Cpu,
-  Zap,
   RefreshCw,
   Thermometer,
   HardDrive,
@@ -17,7 +16,6 @@ interface LiveCameraFeedProps {
   frame: (LiveCameraFrame & { fresh?: boolean }) | null;
   telemetry: DeviceTelemetry | null;
   onCaptureNow: () => Promise<void>;
-  onEnableSimulator: () => void;
   isCapturing: boolean;
 }
 
@@ -25,7 +23,6 @@ export function LiveCameraFeed({
   frame,
   telemetry,
   onCaptureNow,
-  onEnableSimulator,
   isCapturing,
 }: LiveCameraFeedProps) {
   const [imgError, setImgError] = useState(false);
@@ -114,14 +111,6 @@ export function LiveCameraFeed({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isCapturing ? 'animate-spin' : ''}`} />
             <span>{isCapturing ? 'Requesting...' : 'Capture Frame'}</span>
-          </button>
-
-          <button
-            onClick={onEnableSimulator}
-            className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-300 transition"
-          >
-            <Zap className="h-3.5 w-3.5" />
-            <span>Edge Simulator</span>
           </button>
         </div>
       </div>

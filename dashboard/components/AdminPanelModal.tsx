@@ -13,7 +13,6 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertTriangle,
-  Play,
   Check,
   Camera,
 } from 'lucide-react';
@@ -27,8 +26,6 @@ interface AdminPanelModalProps {
   onTelemetryUpdate?: (telemetry: DeviceTelemetry) => void;
   onIncidentsUpdate?: (incidents: Incident[]) => void;
   showToast: (msg: string) => void;
-  onSimulateIncident?: (scenario: string) => Promise<void> | void;
-  isSimulatedMode?: boolean;
 }
 
 export function AdminPanelModal({
@@ -39,7 +36,6 @@ export function AdminPanelModal({
   onTelemetryUpdate,
   onIncidentsUpdate,
   showToast,
-  onSimulateIncident,
 }: AdminPanelModalProps) {
   const [password, setPassword] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -236,39 +232,6 @@ export function AdminPanelModal({
     } catch (err) {
       console.error(err);
       showToast('Actuator communication error');
-    } finally {
-      setActuatorLoading(null);
-    }
-  };
-
-  const handleSimulateIncident = async (
-    scenario: 'dead_duck' | 'dead_goose' | 'illegal_fishing' | 'dead_fish' | 'routine_day'
-  ) => {
-    setActuatorLoading(`sim_${scenario}`);
-    try {
-      if (onSimulateIncident) {
-        await onSimulateIncident(scenario);
-      } else {
-        const res = await fetch('/api/simulate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-password': currentPwd,
-          },
-          body: JSON.stringify({ scenario }),
-        });
-
-        if (res.ok) {
-          showToast(`Simulated: ${scenario.replace('_', ' ')}`);
-          await onRefreshAll();
-        } else {
-          const data = await res.json();
-          showToast(data.error || 'Simulation trigger failed');
-        }
-      }
-    } catch (err) {
-      console.error(err);
-      showToast('Simulation error');
     } finally {
       setActuatorLoading(null);
     }
@@ -588,65 +551,7 @@ export function AdminPanelModal({
                 </button>
               </div>
 
-              {/* Section 3: Scenario Simulator */}
-              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Play className="h-4 w-4 text-amber-400" />
-                    <h3 className="text-sm font-semibold text-white">Trigger Test Incident</h3>
-                  </div>
-                  <span className="text-[11px] text-slate-400">PIR Motion & Edge AI Simulation</span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  <button
-                    onClick={() => handleSimulateIncident('dead_duck')}
-                    disabled={Boolean(actuatorLoading)}
-                    className="flex flex-col items-center justify-center p-2.5 rounded-lg border border-rose-900/40 bg-rose-950/20 hover:bg-rose-900/30 text-rose-300 text-xs transition"
-                  >
-                    <span className="font-semibold">🦆 Dead Mallard</span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">Critical Alert</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleSimulateIncident('dead_goose')}
-                    disabled={Boolean(actuatorLoading)}
-                    className="flex flex-col items-center justify-center p-2.5 rounded-lg border border-rose-900/40 bg-rose-950/20 hover:bg-rose-900/30 text-rose-300 text-xs transition"
-                  >
-                    <span className="font-semibold">🪿 Dead Goose</span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">Waterfowl Alert</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleSimulateIncident('illegal_fishing')}
-                    disabled={Boolean(actuatorLoading)}
-                    className="flex flex-col items-center justify-center p-2.5 rounded-lg border border-amber-900/40 bg-amber-950/20 hover:bg-amber-900/30 text-amber-300 text-xs transition"
-                  >
-                    <span className="font-semibold">🎣 Illegal Fishing</span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">High Severity</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleSimulateIncident('dead_fish')}
-                    disabled={Boolean(actuatorLoading)}
-                    className="flex flex-col items-center justify-center p-2.5 rounded-lg border border-purple-900/40 bg-purple-950/20 hover:bg-purple-900/30 text-purple-300 text-xs transition"
-                  >
-                    <span className="font-semibold">🐟 Dead Trout</span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">Carcass Flag</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleSimulateIncident('routine_day')}
-                    disabled={Boolean(actuatorLoading)}
-                    className="flex flex-col items-center justify-center p-2.5 rounded-lg border border-emerald-900/40 bg-emerald-950/20 hover:bg-emerald-900/30 text-emerald-300 text-xs transition col-span-2 sm:col-span-1"
-                  >
-                    <span className="font-semibold">🕒 Baseline Check</span>
-                    <span className="text-[10px] text-slate-400 mt-0.5">Routine Nominal</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Section 4: System Reset & Telemetry */}
+              {/* Section 3: System Reset & Telemetry */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                 <div className="flex items-center gap-2">
                   <button
