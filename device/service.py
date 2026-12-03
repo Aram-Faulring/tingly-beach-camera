@@ -314,7 +314,8 @@ class TingleyBeachSentinelDaemon:
                 self.gpio.reset_to_idle()
 
             self.camera_status = "ready"
-            self._sync_to_cloud(frame_path, result, trigger_type)
+            if result["detected"]:
+                self._sync_to_cloud(frame_path, result, trigger_type)
             self.push_telemetry()
         except Exception as e:
             logger.error(f"Error during event processing: {e}", exc_info=True)
