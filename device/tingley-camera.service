@@ -10,7 +10,6 @@ WorkingDirectory=/opt/tingley
 EnvironmentFile=-/opt/tingley/.env
 Environment=PYTHONUNBUFFERED=1
 Environment=DASHBOARD_API_URL=https://tingly-beach-camera-nj21.vercel.app/api/alerts
-Environment=DEVICE_API_KEY=replace-with-device-api-key
 ExecStart=/usr/bin/python3 /opt/tingley/service.py
 Restart=always
 RestartSec=5
