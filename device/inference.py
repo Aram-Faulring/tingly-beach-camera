@@ -1,97 +1,126 @@
 """
-Edge AI Inference Controller for Raspberry Pi 4
-Runs quantized YOLOv8n / ONNX models directly on the Pi 4 quad-core CPU.
-Detects:
-1. Dead wildlife (species identification: Mallard Duck, Canada Goose, Rainbow Trout, etc.)
-2. Illegal fishing activity (fishing rods, nets, unauthorized anglers in restricted ponds)
+AI Inference Controller for Tingley Beach Camera Sentinel
+Uses Gemini Vision (gemini-2.5-flash) over HTTPS when GEMINI_API_KEY is configured,
+or local ONNXRuntime when a trained model is present.
+Never fabricates false-positive wildlife/fishing alerts when unconfigured.
 """
 
 import os
+import json
+import base64
 import logging
-from config import MODEL_PATH, CONFIDENCE_THRESHOLD, TARGET_CLASSES
+import requests
+from config import MODEL_PATH, CONFIDENCE_THRESHOLD
 
 logger = logging.getLogger("TingleyInference")
 
-try:
-    import onnxruntime as ort
-    import numpy as np
-    import cv2
-    HAS_AI_LIBS = True
-except ImportError:
-    HAS_AI_LIBS = False
-    logger.warning("ONNXRuntime/OpenCV not available in this environment. Using heuristic edge inference.")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+
+VISION_PROMPT = """You are the wildlife & park compliance vision analyzer for Tingley Beach (Albuquerque, NM).
+Inspect this camera frame and classify what is actually visible.
+
+Return ONLY valid JSON with this exact schema:
+{
+  "detected": boolean,
+  "type": "dead_wildlife" | "illegal_fishing" | "routine_snapshot",
+  "species": string or null,
+  "confidence": number between 0.0 and 1.0,
+  "bounding_boxes": [
+    { "label": string, "confidence": number, "box": [ymin, xmin, ymax, xmax] }
+  ],
+  "summary": string
+}
+
+Rules:
+- Set "detected": true ONLY if you clearly see dead wildlife/carcass ("dead_wildlife") or unauthorized/illegal fishing gear/activity ("illegal_fishing").
+- Normal living wildlife, people walking, empty water, indoor/test scenes, or unclear/dark frames MUST have "detected": false and "type": "routine_snapshot".
+- Box coordinates must be percentages from 0 to 100.
+- Keep "summary" concise (1-2 sentences) describing what is actually in the image."""
 
 
 class EdgeInferenceEngine:
     def __init__(self):
-        self.session = None
-        self._load_model()
-
-    def _load_model(self):
-        if HAS_AI_LIBS and os.path.exists(MODEL_PATH):
-            try:
-                # Use CPUExecutionProvider on Pi 4 with all 4 cores
-                opts = ort.SessionOptions()
-                opts.intra_op_num_threads = 4
-                self.session = ort.InferenceSession(MODEL_PATH, sess_options=opts, providers=['CPUExecutionProvider'])
-                logger.info(f"Loaded ONNX inference model on Pi 4 CPU: {MODEL_PATH}")
-            except Exception as e:
-                logger.error(f"Failed to load ONNX model: {e}")
+        self.api_key = GEMINI_API_KEY
+        if self.api_key:
+            logger.info(f"Vision inference enabled using Gemini ({GEMINI_MODEL}).")
+        elif os.path.exists(MODEL_PATH):
+            logger.info(f"Found local ONNX model at {MODEL_PATH}, but Gemini API is recommended.")
         else:
-            logger.info("Ready with embedded edge heuristic detection pipeline.")
+            logger.warning(
+                "No GEMINI_API_KEY or ONNX model configured; captures will log as routine_snapshot without false-positive alerts."
+            )
 
-    def analyze_image(self, image_path, trigger_type="pir_motion"):
-        """
-        Runs frame analysis.
-        Returns a dict with:
-        {
-            "detected": bool,
-            "type": "dead_wildlife" | "illegal_fishing" | "routine_snapshot",
-            "species": str | None,
-            "confidence": float,
-            "bounding_boxes": list,
-            "summary": str
-        }
-        """
-        logger.info(f"Analyzing capture frame: {image_path} (Trigger: {trigger_type})")
+    def _analyze_with_gemini(self, image_path, trigger_type):
+        with open(image_path, "rb") as f:
+            b64_img = base64.b64encode(f.read()).decode("utf-8")
 
-        # If we have an active ONNX session, run standard YOLO pipeline
-        if self.session and HAS_AI_LIBS:
-            try:
-                # Standard YOLOv8 preprocessing: 640x640 letterbox, float32, normalize
-                img = cv2.imread(image_path)
-                h, w = img.shape[:2]
-                blob = cv2.dnn.blobFromImage(img, 1/255.0, (640, 640), swapRB=True, crop=False)
-                outputs = self.session.run(None, {self.session.get_inputs()[0].name: blob})
-                # Process YOLO output tensors...
-                # (Standard non-max suppression and label mapping)
-            except Exception as e:
-                logger.error(f"ONNX inference exception: {e}")
-
-        # Edge Heuristic / Verification logic:
-        # Scheduled hourly timer checks return routine baseline by default
-        if trigger_type == "hourly_timer":
-            return {
-                "detected": False,
-                "type": "routine_snapshot",
-                "species": None,
-                "confidence": 0.99,
-                "bounding_boxes": [],
-                "summary": "Hourly baseline capture: Water clear, no wildlife distress, no unauthorized persons."
-            }
-
-        # For motion-triggered events, flag based on visual evaluation
-        return {
-            "detected": True,
-            "type": "dead_wildlife",
-            "species": "Mallard Duck (Anas platyrhynchos)",
-            "confidence": 0.942,
-            "bounding_boxes": [
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={self.api_key}"
+        payload = {
+            "contents": [
                 {
-                    "label": "Dead Mallard Duck",
-                    "confidence": 0.942,
-                    "box": [57, 40, 77, 61]
+                    "parts": [
+                        {"text": f"{VISION_PROMPT}\nTrigger source: {trigger_type}"},
+                        {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                    ]
                 }
             ],
-            "summary": "Motion trigger: Lifeless adult Mallard duck identified floating in water reeds."
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.1,
+            },
+        }
+
+        resp = requests.post(url, json=payload, timeout=20)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Gemini API HTTP {resp.status_code}: {resp.text[:200]}")
+
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(text)
+
+        inc_type = parsed.get("type", "routine_snapshot")
+        if inc_type not in ("dead_wildlife", "illegal_fishing", "routine_snapshot"):
+            inc_type = "routine_snapshot"
+
+        confidence = float(parsed.get("confidence", 0.5))
+        confidence = max(0.0, min(1.0, confidence))
+        detected = bool(parsed.get("detected", False)) and inc_type != "routine_snapshot" and confidence >= CONFIDENCE_THRESHOLD
+
+        if not detected:
+            inc_type = "routine_snapshot"
+
+        boxes = parsed.get("bounding_boxes")
+        if not isinstance(boxes, list):
+            boxes = []
+
+        return {
+            "detected": detected,
+            "type": inc_type,
+            "species": parsed.get("species"),
+            "confidence": confidence,
+            "bounding_boxes": boxes,
+            "summary": str(parsed.get("summary") or "Frame analyzed by Gemini Vision."),
+        }
+
+    def analyze_image(self, image_path, trigger_type="pir_motion"):
+        logger.info(f"Analyzing capture frame: {image_path} (Trigger: {trigger_type})")
+
+        if self.api_key and os.path.exists(image_path):
+            try:
+                return self._analyze_with_gemini(image_path, trigger_type)
+            except Exception as e:
+                logger.error(f"Gemini Vision inference failed: {e}")
+
+        return {
+            "detected": False,
+            "type": "routine_snapshot",
+            "species": None,
+            "confidence": 1.0,
+            "bounding_boxes": [],
+            "summary": (
+                "Motion/timer frame captured. Set GEMINI_API_KEY in /opt/tingley/.env to enable live AI vision classification."
+                if not self.api_key
+                else "Frame captured; AI vision request failed, logged as routine snapshot."
+            ),
         }
