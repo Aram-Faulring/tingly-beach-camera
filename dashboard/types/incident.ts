@@ -50,7 +50,7 @@ export interface DeviceTelemetry {
   memoryTotalMb: number;
   wifiSsid: string;
   wifiSignalDbm: number;
-  cameraStatus: 'ready' | 'capturing' | 'error';
+  cameraStatus: 'ready' | 'capturing' | 'error' | 'offline';
   pirSensorStatus: 'idle' | 'triggered';
   servoAngles: [number, number]; // [servo1, servo2]
   ledState: {
@@ -60,4 +60,11 @@ export interface DeviceTelemetry {
   };
   isSimulator?: boolean;
   simulatorOnline?: boolean;
+}
+
+export interface LiveCameraFrame {
+  imageUrl: string;
+  capturedAt: string;
+  deviceId: string;
+  source: 'pi_camera' | 'simulator' | 'manual_capture';
 }

@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Incident, DeviceTelemetry, TriggerSource } from '@/types/incident';
+import { Incident, DeviceTelemetry, TriggerSource, LiveCameraFrame } from '@/types/incident';
 import { Navbar } from '@/components/Navbar';
 import { MetricsCards } from '@/components/MetricsCards';
 import { IncidentGallery } from '@/components/IncidentGallery';
 import { SimulatedControlDeck } from '@/components/SimulatedControlDeck';
+import { LiveCameraFeed } from '@/components/LiveCameraFeed';
 import { IncidentModal } from '@/components/IncidentModal';
 import { AdminPanelModal } from '@/components/AdminPanelModal';
 import {
@@ -13,7 +14,6 @@ import {
   simulateTelemetryTick,
   SIMULATION_SCENARIOS,
 } from '@/lib/simulation-engine';
-import { Zap, Sparkles } from 'lucide-react';
 
 const AUTO_SCENARIOS = ['dead_duck', 'illegal_fishing', 'dead_fish', 'dead_goose', 'routine_day'];
 
@@ -37,13 +37,14 @@ async function postAdminTelemetry(payload: Record<string, unknown>): Promise<voi
 export default function DashboardPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [telemetry, setTelemetry] = useState<DeviceTelemetry | null>(null);
+  const [liveFrame, setLiveFrame] = useState<(LiveCameraFrame & { fresh?: boolean }) | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isCapturingFrame, setIsCapturingFrame] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Online Simulated Mode State (defaults to true so it works immediately without setup)
   const [isSimulatedMode, setIsSimulatedMode] = useState<boolean>(true);
   const [isAutoSimulate, setIsAutoSimulate] = useState<boolean>(false);
   const [autoCountdown, setAutoCountdown] = useState<number>(20);
@@ -57,7 +58,6 @@ export default function DashboardPage() {
     toastTimerRef.current = setTimeout(() => setToastMessage(null), 3500);
   }, []);
 
-  // Stable incident fetcher from API
   const fetchIncidents = useCallback(async () => {
     try {
       const res = await fetch('/api/alerts');
@@ -72,38 +72,33 @@ export default function DashboardPage() {
     }
   }, []);
 
-  // Stable telemetry fetcher from API (used in live mode)
-  const fetchTelemetry = useCallback(async () => {
+  const fetchTelemetryAndStream = useCallback(async () => {
     try {
-      const res = await fetch('/api/telemetry');
+      const res = await fetch('/api/stream');
       if (res.ok) {
         const data = await res.json();
         if (data.telemetry) {
           setTelemetry(data.telemetry);
         }
+        setLiveFrame(data.frame ?? null);
       }
     } catch (err) {
-      console.error('Failed to load telemetry', err);
+      console.error('Failed to load stream telemetry', err);
     }
   }, []);
 
-  // Manual refresh button handler (sets spinner only for explicit user actions)
   const handleManualRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
       if (isSimulatedMode) {
-        const res = await fetch('/api/alerts');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.incidents)) setIncidents(data.incidents);
-        }
+        await fetchIncidents();
       } else {
-        await Promise.all([fetchIncidents(), fetchTelemetry()]);
+        await Promise.all([fetchIncidents(), fetchTelemetryAndStream()]);
       }
     } finally {
       setIsRefreshing(false);
     }
-  }, [isSimulatedMode, fetchIncidents, fetchTelemetry]);
+  }, [isSimulatedMode, fetchIncidents, fetchTelemetryAndStream]);
 
   // Initial load on mount
   useEffect(() => {
@@ -114,7 +109,7 @@ export default function DashboardPage() {
         isSim = saved === 'true';
       }
     } catch {
-      // Ignore
+      // Ignore storage failures
     }
     queueMicrotask(() => {
       setIsSimulatedMode(isSim);
@@ -122,57 +117,95 @@ export default function DashboardPage() {
       if (isSim) {
         setTelemetry((curr) => curr || createSimulatedTelemetry());
       } else {
-        fetchTelemetry();
+        fetchTelemetryAndStream();
       }
 
       fetchIncidents();
     });
-  }, [fetchIncidents, fetchTelemetry]);
+  }, [fetchIncidents, fetchTelemetryAndStream]);
 
-  // Periodic background refresh for Live Pi mode ONLY (NEVER interferes with simulated mode)
+  // Periodic background refresh for Live Pi mode ONLY
   useEffect(() => {
     if (isSimulatedMode || isAutoSimulate) return;
 
     const timer = setInterval(() => {
       fetchIncidents();
-      fetchTelemetry();
-    }, 10000);
+      fetchTelemetryAndStream();
+    }, 5000);
 
     return () => clearInterval(timer);
-  }, [isSimulatedMode, isAutoSimulate, fetchIncidents, fetchTelemetry]);
+  }, [isSimulatedMode, isAutoSimulate, fetchIncidents, fetchTelemetryAndStream]);
 
-  // Toggle Simulated Mode
-  const toggleSimulatedMode = useCallback(() => {
-    setIsSimulatedMode((prev) => {
-      const next = !prev;
+  // Clean state transition outside React state updater
+  const setMode = useCallback(
+    (nextSimulated: boolean) => {
+      setIsSimulatedMode(nextSimulated);
       try {
-        localStorage.setItem('tingley_simulated_mode', String(next));
+        localStorage.setItem('tingley_simulated_mode', String(nextSimulated));
       } catch {
-        // Ignore
+        // Ignore storage failures
       }
-      if (next) {
-        setTelemetry((curr) => curr || createSimulatedTelemetry());
+      if (nextSimulated) {
+        setTelemetry(createSimulatedTelemetry());
         showToast('⚡ Simulated Mode Activated — Online Sentinel Sandbox Ready');
       } else {
         setIsAutoSimulate(false);
         showToast('Switched to Live Edge Camera feed');
         fetchIncidents();
-        fetchTelemetry();
+        fetchTelemetryAndStream();
       }
-      return next;
-    });
-  }, [showToast, fetchIncidents, fetchTelemetry]);
+    },
+    [showToast, fetchIncidents, fetchTelemetryAndStream]
+  );
 
-  // 1. Edge Incident Ingestion (Works exactly like actual Raspberry Pi hardware)
+  const toggleSimulatedMode = useCallback(() => {
+    setMode(!isSimulatedMode);
+  }, [isSimulatedMode, setMode]);
+
+  const handleCaptureNow = useCallback(async () => {
+    const adminToken = getAdminToken();
+    if (!adminToken) {
+      showToast('Unlock Admin panel first to request a remote camera capture');
+      setIsAdminOpen(true);
+      return;
+    }
+
+    setIsCapturingFrame(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminToken,
+        },
+        body: JSON.stringify({
+          action: 'actuator',
+          command: 'capture_now',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showToast('📸 Capture command queued for edge unit');
+        setTimeout(() => {
+          fetchTelemetryAndStream();
+          fetchIncidents();
+        }, 1500);
+      } else {
+        showToast(data.error || 'Failed to queue capture command');
+      }
+    } catch {
+      showToast('Network error requesting frame capture');
+    } finally {
+      setIsCapturingFrame(false);
+    }
+  }, [showToast, fetchTelemetryAndStream, fetchIncidents]);
+
   const handleSimulateIncident = useCallback(
     async (scenarioKey: string) => {
-      // 1. Get defined scenario payload
       const scenario = SIMULATION_SCENARIOS[scenarioKey] || SIMULATION_SCENARIOS.dead_duck;
       const isRoutine = scenario.type === 'routine_snapshot';
-
       const trigger: TriggerSource = isRoutine ? 'hourly_timer' : 'pir_motion';
 
-      // Construct identical JSON payload that Raspberry Pi device/service.py sends
       const payload = {
         deviceId: 'tingley-pi4-01',
         timestamp: new Date().toISOString(),
@@ -193,7 +226,6 @@ export default function DashboardPage() {
         notes: scenario.notes,
       };
 
-      // Optimistic local update for 0ms instant UI feedback
       const localIncident: Incident = {
         id: `inc-${Date.now().toString().slice(-6)}`,
         ...payload,
@@ -203,7 +235,6 @@ export default function DashboardPage() {
       };
       setIncidents((prev) => [localIncident, ...prev.filter((i) => i.id !== localIncident.id)]);
 
-      // Update telemetry state to match actuation
       setTelemetry((prev) => {
         const base = prev || createSimulatedTelemetry();
         return {
@@ -219,8 +250,6 @@ export default function DashboardPage() {
       showToast(`🚨 Ingested: ${scenario.title} (${scenario.severity.toUpperCase()})`);
 
       const adminToken = getAdminToken();
-
-      // 2. Sync to /api/alerts only when authenticated as admin (otherwise stays local in sandbox)
       if (adminToken) {
         try {
           const res = await fetch('/api/alerts', {
@@ -235,7 +264,10 @@ export default function DashboardPage() {
           if (res.ok) {
             const data = await res.json();
             if (data.incident) {
-              setIncidents((prev) => [data.incident, ...prev.filter((i) => i.id !== localIncident.id && i.id !== data.incident.id)]);
+              setIncidents((prev) => [
+                data.incident,
+                ...prev.filter((i) => i.id !== localIncident.id && i.id !== data.incident.id),
+              ]);
             }
           }
         } catch (err) {
@@ -243,7 +275,6 @@ export default function DashboardPage() {
         }
       }
 
-      // 3. 15-second hardware auto-reset timer (EXACT BEHAVIOR AS RASPBERRY PI 4 DAEMON)
       if (scenario.servosTriggered) {
         if (autoResetTimerRef.current) clearTimeout(autoResetTimerRef.current);
         autoResetTimerRef.current = setTimeout(() => {
@@ -257,7 +288,6 @@ export default function DashboardPage() {
             };
           });
 
-          // Sync auto-reset to /api/telemetry when authenticated as admin
           postAdminTelemetry({
             servoAngles: [0, 0],
             ledState: { green: true, yellow: false, red: false },
@@ -271,7 +301,6 @@ export default function DashboardPage() {
     [showToast]
   );
 
-  // 2. Instant virtual servo actuation
   const handleActuateServos = useCallback(
     async (angle: number) => {
       setTelemetry((prev) => {
@@ -286,9 +315,10 @@ export default function DashboardPage() {
         };
       });
 
-      showToast(`Dual SG90 Servos rotated to ${angle}° (${angle >= 90 ? 'Alert Flag' : 'Rest Position'})`);
+      showToast(
+        `Dual SG90 Servos rotated to ${angle}° (${angle >= 90 ? 'Alert Flag' : 'Rest Position'})`
+      );
 
-      // Sync to /api/telemetry when authenticated as admin
       try {
         await postAdminTelemetry({
           servoAngles: [angle, angle],
@@ -304,7 +334,6 @@ export default function DashboardPage() {
     [showToast]
   );
 
-  // 3. Instant traffic LED switching
   const handleSetLeds = useCallback(
     async (color: 'green' | 'yellow' | 'red') => {
       setTelemetry((prev) => {
@@ -321,7 +350,6 @@ export default function DashboardPage() {
 
       showToast(`Traffic Light Modules set to ${color.toUpperCase()}`);
 
-      // Sync to /api/telemetry when authenticated as admin
       try {
         await postAdminTelemetry({
           ledState: {
@@ -337,7 +365,6 @@ export default function DashboardPage() {
     [showToast]
   );
 
-  // 4. Instant PIR motion pulse (3s wave)
   const handlePulsePir = useCallback(() => {
     setTelemetry((prev) => {
       const base = prev || createSimulatedTelemetry();
@@ -348,7 +375,6 @@ export default function DashboardPage() {
     });
 
     showToast('📡 PIR Motion Sensor Interrupt Fired (GPIO 17 High)');
-
     postAdminTelemetry({ pirSensorStatus: 'triggered' }).catch(() => {});
 
     setTimeout(() => {
@@ -363,7 +389,6 @@ export default function DashboardPage() {
     }, 3200);
   }, [showToast]);
 
-  // 5. Reset demo incidents & telemetry back to baseline
   const handleResetSimulation = useCallback(async () => {
     if (autoResetTimerRef.current) clearTimeout(autoResetTimerRef.current);
     setTelemetry(createSimulatedTelemetry());
@@ -385,21 +410,18 @@ export default function DashboardPage() {
           if (Array.isArray(data.incidents)) {
             setIncidents(data.incidents);
           }
-        } else {
-          showToast('Admin authentication required to reset backend demo incidents');
+          showToast('Sentinel demo incidents and actuators restored to baseline');
           return;
         }
       } catch {
-        await fetchIncidents();
+        // Fall through to fetchIncidents
       }
-    } else {
-      await fetchIncidents();
     }
 
+    await fetchIncidents();
     showToast('Sentinel demo incidents and actuators restored to baseline');
   }, [showToast, fetchIncidents]);
 
-  // Auto-Simulate background countdown & scenario runner
   useEffect(() => {
     if (!isAutoSimulate) {
       queueMicrotask(() => setAutoCountdown(20));
@@ -409,15 +431,11 @@ export default function DashboardPage() {
     const interval = setInterval(() => {
       setAutoCountdown((prev) => {
         if (prev <= 1) {
-          // Fire next scenario
           const scenario = AUTO_SCENARIOS[autoScenarioIndex.current % AUTO_SCENARIOS.length];
           autoScenarioIndex.current += 1;
           handleSimulateIncident(scenario);
-
-          // Update minor telemetry tick
           setTelemetry((curr) => simulateTelemetryTick(curr));
-
-          return 20; // reset countdown to 20s
+          return 20;
         }
         return prev - 1;
       });
@@ -448,7 +466,6 @@ export default function DashboardPage() {
 
       {/* Main Content Area */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 space-y-6">
-        {/* If Simulated Mode is Active: Render the Edge Simulator Deck */}
         {isSimulatedMode ? (
           <SimulatedControlDeck
             telemetry={telemetry}
@@ -462,24 +479,13 @@ export default function DashboardPage() {
             autoCountdown={autoCountdown}
           />
         ) : (
-          /* Subtle Discovery Bar for Simulated Mode when in Live Mode */
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-2.5 text-xs text-slate-300">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amber-400 shrink-0" />
-              <span>
-                Demonstrating without a physical Raspberry Pi connected? Turn on <strong>Edge Simulator</strong> to stream live detection payloads directly into the dashboard.
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={toggleSimulatedMode}
-                className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1 text-xs font-semibold text-amber-300 transition shrink-0"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                <span>Enable Simulator</span>
-              </button>
-            </div>
-          </div>
+          <LiveCameraFeed
+            frame={liveFrame}
+            telemetry={telemetry}
+            onCaptureNow={handleCaptureNow}
+            onEnableSimulator={() => setMode(true)}
+            isCapturing={isCapturingFrame}
+          />
         )}
 
         {/* Metric Cards Banner */}
@@ -506,21 +512,36 @@ export default function DashboardPage() {
         <p className="mt-1 text-[11px] text-slate-600">
           {isSimulatedMode
             ? 'Operating in Deterministic Simulated Sandbox (Cloud & Browser Native)'
-            : 'Connected to Tingley Edge Camera Stream'}
+            : telemetry?.online
+            ? `Connected to ${telemetry.deviceId} (${telemetry.isSimulator ? 'Mac Simulator' : 'Raspberry Pi 4'})`
+            : 'Live Mode — Waiting for Raspberry Pi 4 Heartbeat'}
         </p>
       </footer>
 
       {/* Modals */}
-      <IncidentModal
-        incident={selectedIncident}
-        onClose={() => setSelectedIncident(null)}
-      />
+      <IncidentModal incident={selectedIncident} onClose={() => setSelectedIncident(null)} />
 
       <AdminPanelModal
         isOpen={isAdminOpen}
         onClose={() => setIsAdminOpen(false)}
         telemetry={telemetry}
         onRefreshAll={handleManualRefresh}
+        onTelemetryUpdate={(nextTelemetry) => {
+          if (!isSimulatedMode || nextTelemetry.online) {
+            setTelemetry(nextTelemetry);
+          } else {
+            setTelemetry((curr) =>
+              curr
+                ? {
+                    ...curr,
+                    servoAngles: nextTelemetry.servoAngles,
+                    ledState: nextTelemetry.ledState,
+                  }
+                : nextTelemetry
+            );
+          }
+        }}
+        onIncidentsUpdate={(nextIncidents) => setIncidents(nextIncidents)}
         showToast={showToast}
         onSimulateIncident={handleSimulateIncident}
         isSimulatedMode={isSimulatedMode}

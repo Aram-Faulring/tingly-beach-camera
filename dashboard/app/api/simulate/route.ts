@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { addIncident, updateTelemetry, resetIncidents, getTelemetry } from '@/lib/store';
-import { createSimulatedIncident, SIMULATION_SCENARIOS, createSimulatedTelemetry } from '@/lib/simulation-engine';
+import { createSimulatedIncident, SIMULATION_SCENARIOS } from '@/lib/simulation-engine';
 import { verifyAdminPassword } from '@/lib/auth';
 
 export async function GET() {
   return NextResponse.json({
     success: true,
     scenarios: Object.values(SIMULATION_SCENARIOS),
-    telemetry: getTelemetry(),
+    telemetry: await getTelemetry(),
   });
 }
 
@@ -20,14 +20,15 @@ export async function POST(request: NextRequest) {
     }
     const scenario = body.scenario || 'dead_duck';
 
-    // 1. Actuator simulation command
     if (scenario === 'actuate_servos') {
-      const angle = body.angle ?? 180;
-      const updated = updateTelemetry({
+      const rawAngle = typeof body.angle === 'number' && Number.isFinite(body.angle) ? body.angle : 180;
+      const angle = Math.min(180, Math.max(0, rawAngle));
+      const updated = await updateTelemetry({
         servoAngles: [angle, angle],
-        ledState: angle === 0 
-          ? { green: true, yellow: false, red: false }
-          : { green: false, yellow: false, red: true },
+        ledState:
+          angle === 0
+            ? { green: true, yellow: false, red: false }
+            : { green: false, yellow: false, red: true },
       });
       return NextResponse.json({
         success: true,
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
 
     if (scenario === 'set_leds') {
       const ledColor = body.ledColor || 'green';
-      const updated = updateTelemetry({
+      const updated = await updateTelemetry({
         ledState: {
           green: ledColor === 'green',
           yellow: ledColor === 'yellow',
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (scenario === 'trigger_pir') {
-      const updated = updateTelemetry({
+      const updated = await updateTelemetry({
         pirSensorStatus: 'triggered',
       });
       return NextResponse.json({
@@ -64,32 +65,36 @@ export async function POST(request: NextRequest) {
     }
 
     if (scenario === 'reset') {
-      resetIncidents();
-      const resetTelem = updateTelemetry(createSimulatedTelemetry());
+      const { incidents, telemetry } = await resetIncidents();
       return NextResponse.json({
         success: true,
         message: 'Simulation reset to baseline state',
-        telemetry: resetTelem,
+        incidents,
+        telemetry,
       });
     }
 
-    // 2. Incident trigger scenario
     const newIncident = createSimulatedIncident(scenario);
-    addIncident(newIncident);
+    await addIncident(newIncident);
 
-    // Update telemetry state
-    updateTelemetry({
+    await updateTelemetry({
       pirSensorStatus: newIncident.trigger === 'pir_motion' ? 'triggered' : 'idle',
       servoAngles: newIncident.servosTriggered ? [180, 180] : [0, 0],
       ledState: newIncident.ledState,
     });
 
-    return NextResponse.json({
-      success: true,
-      message: `Scenario '${scenario}' simulated successfully`,
-      incident: newIncident,
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        message: `Scenario '${scenario}' simulated successfully`,
+        incident: newIncident,
+      },
+      { status: 201 }
+    );
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to simulate scenario', details: String(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Failed to simulate scenario', details: String(error) },
+      { status: 500 }
+    );
   }
 }

@@ -15,14 +15,17 @@ import {
   AlertTriangle,
   Play,
   Check,
+  Camera,
 } from 'lucide-react';
-import { DeviceTelemetry } from '@/types/incident';
+import { DeviceTelemetry, Incident } from '@/types/incident';
 
 interface AdminPanelModalProps {
   isOpen: boolean;
   onClose: () => void;
   telemetry: DeviceTelemetry | null;
   onRefreshAll: () => Promise<void>;
+  onTelemetryUpdate?: (telemetry: DeviceTelemetry) => void;
+  onIncidentsUpdate?: (incidents: Incident[]) => void;
   showToast: (msg: string) => void;
   onSimulateIncident?: (scenario: string) => Promise<void> | void;
   isSimulatedMode?: boolean;
@@ -33,6 +36,8 @@ export function AdminPanelModal({
   onClose,
   telemetry,
   onRefreshAll,
+  onTelemetryUpdate,
+  onIncidentsUpdate,
   showToast,
   onSimulateIncident,
 }: AdminPanelModalProps) {
@@ -48,8 +53,10 @@ export function AdminPanelModal({
   const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
   const [emailSavedSuccess, setEmailSavedSuccess] = useState(false);
 
-  // Actuator State
+  // Actuator & Reset State
   const [actuatorLoading, setActuatorLoading] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   const fetchAdminConfig = async (pwd: string): Promise<boolean> => {
     try {
@@ -70,14 +77,17 @@ export function AdminPanelModal({
     return false;
   };
 
-  // Check saved session auth
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const saved = sessionStorage.getItem('tingley_admin_token');
       if (saved) {
         queueMicrotask(() => {
           fetchAdminConfig(saved).then((ok) => {
-            if (ok) setIsAuthenticated(true);
+            if (ok) {
+              setIsAuthenticated(true);
+            } else {
+              sessionStorage.removeItem('tingley_admin_token');
+            }
           });
         });
       }
@@ -100,11 +110,14 @@ export function AdminPanelModal({
       if (res.ok && data.authenticated) {
         setIsAuthenticated(true);
         if (typeof window !== 'undefined') {
-          sessionStorage.setItem('tingley_admin_token', password);
+          sessionStorage.setItem('tingley_admin_token', password.trim());
         }
         if (data.config) {
           setEmailRecipient(data.config.emailRecipient || '');
           setEmailAlertsEnabled(data.config.emailAlertsEnabled ?? true);
+        }
+        if (data.telemetry) {
+          onTelemetryUpdate?.(data.telemetry);
         }
         showToast('Admin access granted');
       } else {
@@ -120,13 +133,17 @@ export function AdminPanelModal({
   const handleLogout = () => {
     setIsAuthenticated(false);
     setPassword('');
+    setConfirmReset(false);
     if (typeof window !== 'undefined') {
       sessionStorage.removeItem('tingley_admin_token');
     }
     showToast('Admin session locked');
   };
 
-  const currentPwd = password || (typeof window !== 'undefined' ? sessionStorage.getItem('tingley_admin_token') : null) || '';
+  const currentPwd =
+    password.trim() ||
+    (typeof window !== 'undefined' ? sessionStorage.getItem('tingley_admin_token') : null) ||
+    '';
 
   const handleSaveEmailConfig = async () => {
     setIsSavingEmail(true);
@@ -143,13 +160,14 @@ export function AdminPanelModal({
           emailAlertsEnabled,
         }),
       });
+      const data = await res.json();
 
       if (res.ok) {
         setEmailSavedSuccess(true);
         setTimeout(() => setEmailSavedSuccess(false), 3000);
-        showToast('Email alert recipient updated!');
+        showToast('Email alert settings saved!');
       } else {
-        showToast('Failed to update email recipient');
+        showToast(data.error || 'Failed to update email settings');
       }
     } catch (err) {
       console.error(err);
@@ -170,15 +188,16 @@ export function AdminPanelModal({
         },
         body: JSON.stringify({
           recipient: emailRecipient,
-          customMessage: 'Admin Test Verification: Live email dispatch confirmed from Tingley Beach Sentinel.',
+          customMessage:
+            'Admin Test Verification: Live email dispatch confirmed from Tingley Beach Sentinel.',
         }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        showToast(`Test email dispatched to ${emailRecipient}`);
+        showToast(data.message || `Test email dispatched to ${data.recipient || emailRecipient}`);
       } else {
-        showToast(data.message || 'Error dispatching test email');
+        showToast(data.error || data.message || 'Error dispatching test email');
       }
     } catch (err) {
       console.error(err);
@@ -203,12 +222,16 @@ export function AdminPanelModal({
           ...params,
         }),
       });
+      const data = await res.json();
 
       if (res.ok) {
-        showToast(`Command sent: ${command}`);
+        if (data.telemetry) {
+          onTelemetryUpdate?.(data.telemetry);
+        }
+        showToast(data.message || `Command sent: ${command}`);
         await onRefreshAll();
       } else {
-        showToast(`Failed command: ${command}`);
+        showToast(data.error || `Failed command: ${command}`);
       }
     } catch (err) {
       console.error(err);
@@ -218,7 +241,9 @@ export function AdminPanelModal({
     }
   };
 
-  const handleSimulateIncident = async (scenario: 'dead_duck' | 'dead_goose' | 'illegal_fishing' | 'dead_fish' | 'routine_day') => {
+  const handleSimulateIncident = async (
+    scenario: 'dead_duck' | 'dead_goose' | 'illegal_fishing' | 'dead_fish' | 'routine_day'
+  ) => {
     setActuatorLoading(`sim_${scenario}`);
     try {
       if (onSimulateIncident) {
@@ -237,7 +262,8 @@ export function AdminPanelModal({
           showToast(`Simulated: ${scenario.replace('_', ' ')}`);
           await onRefreshAll();
         } else {
-          showToast('Simulation trigger failed');
+          const data = await res.json();
+          showToast(data.error || 'Simulation trigger failed');
         }
       }
     } catch (err) {
@@ -249,7 +275,11 @@ export function AdminPanelModal({
   };
 
   const handleResetIncidents = async () => {
-    if (!confirm('Reset all demo incidents to default state?')) return;
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setIsResetting(true);
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
@@ -259,14 +289,26 @@ export function AdminPanelModal({
         },
         body: JSON.stringify({ action: 'reset_incidents' }),
       });
+      const data = await res.json();
 
       if (res.ok) {
-        showToast('Incidents reset to baseline');
+        if (Array.isArray(data.incidents)) {
+          onIncidentsUpdate?.(data.incidents);
+        }
+        if (data.telemetry) {
+          onTelemetryUpdate?.(data.telemetry);
+        }
+        setConfirmReset(false);
+        showToast('Incidents restored to baseline');
         await onRefreshAll();
+      } else {
+        showToast(data.error || 'Failed to reset incidents');
       }
     } catch (err) {
       console.error(err);
       showToast('Failed to reset incidents');
+    } finally {
+      setIsResetting(false);
     }
   };
 
@@ -278,7 +320,13 @@ export function AdminPanelModal({
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-800 bg-slate-950/95 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-3">
-            <div className={`p-2 rounded-xl ${isAuthenticated ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30' : 'bg-slate-800 text-slate-400'}`}>
+            <div
+              className={`p-2 rounded-xl ${
+                isAuthenticated
+                  ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
               {isAuthenticated ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
             </div>
             <div>
@@ -366,8 +414,12 @@ export function AdminPanelModal({
                   )}
                 </button>
 
-                <p className="text-[11px] text-center text-slate-500 pt-1">
-                  Configured via server <code className="bg-slate-900 px-1 py-0.5 rounded text-amber-300/80">ADMIN_PASSWORD</code> environment variable
+                <p className="text-[11px] text-center text-slate-500 pt-1 leading-relaxed">
+                  Checked against server{' '}
+                  <code className="bg-slate-900 px-1 py-0.5 rounded text-amber-300/80">
+                    ADMIN_PASSWORD
+                  </code>{' '}
+                  (configured in Vercel project settings; legacy defaults were disabled).
                 </p>
               </div>
             </form>
@@ -480,14 +532,14 @@ export function AdminPanelModal({
                       <button
                         onClick={() => handleActuatorCommand('reset_servos')}
                         disabled={actuatorLoading === 'reset_servos'}
-                        className="flex-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 font-medium transition"
+                        className="flex-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 font-medium transition disabled:opacity-50"
                       >
                         Reset to 0° (Rest)
                       </button>
                       <button
                         onClick={() => handleActuatorCommand('deploy_servos')}
                         disabled={actuatorLoading === 'deploy_servos'}
-                        className="flex-1 rounded-md bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 px-2.5 py-1.5 text-xs font-medium transition"
+                        className="flex-1 rounded-md bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50"
                       >
                         Deploy 180° (Alert)
                       </button>
@@ -499,25 +551,41 @@ export function AdminPanelModal({
                     <div className="flex gap-1.5">
                       <button
                         onClick={() => handleActuatorCommand('set_leds', { ledColor: 'green' })}
-                        className="flex-1 rounded-md bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-800/60 py-1.5 text-xs font-medium transition text-center"
+                        disabled={Boolean(actuatorLoading)}
+                        className="flex-1 rounded-md bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-800/60 py-1.5 text-xs font-medium transition text-center disabled:opacity-50"
                       >
                         Green
                       </button>
                       <button
                         onClick={() => handleActuatorCommand('set_leds', { ledColor: 'yellow' })}
-                        className="flex-1 rounded-md bg-amber-950/50 hover:bg-amber-900/60 text-amber-400 border border-amber-800/60 py-1.5 text-xs font-medium transition text-center"
+                        disabled={Boolean(actuatorLoading)}
+                        className="flex-1 rounded-md bg-amber-950/50 hover:bg-amber-900/60 text-amber-400 border border-amber-800/60 py-1.5 text-xs font-medium transition text-center disabled:opacity-50"
                       >
                         Yellow
                       </button>
                       <button
                         onClick={() => handleActuatorCommand('set_leds', { ledColor: 'red' })}
-                        className="flex-1 rounded-md bg-rose-950/50 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 py-1.5 text-xs font-medium transition text-center"
+                        disabled={Boolean(actuatorLoading)}
+                        className="flex-1 rounded-md bg-rose-950/50 hover:bg-rose-900/60 text-rose-400 border border-rose-800/60 py-1.5 text-xs font-medium transition text-center disabled:opacity-50"
                       >
                         Red
                       </button>
                     </div>
                   </div>
                 </div>
+
+                <button
+                  onClick={() => handleActuatorCommand('capture_now')}
+                  disabled={actuatorLoading === 'capture_now'}
+                  className="w-full flex items-center justify-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-300 transition disabled:opacity-50"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>
+                    {actuatorLoading === 'capture_now'
+                      ? 'Queuing Remote Frame Capture...'
+                      : 'Request Immediate Camera Snapshot (capture_now)'}
+                  </span>
+                </button>
               </div>
 
               {/* Section 3: Scenario Simulator */}
@@ -579,20 +647,43 @@ export function AdminPanelModal({
               </div>
 
               {/* Section 4: System Reset & Telemetry */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                <button
-                  onClick={handleResetIncidents}
-                  className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-rose-400 transition"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Reset Incidents to Default
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleResetIncidents}
+                    disabled={isResetting}
+                    className={`flex items-center gap-1.5 text-xs transition rounded-md px-2.5 py-1 ${
+                      confirmReset
+                        ? 'bg-rose-600 text-white font-semibold hover:bg-rose-500'
+                        : 'text-slate-400 hover:text-rose-400'
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {isResetting
+                        ? 'Resetting...'
+                        : confirmReset
+                        ? 'Confirm Reset Baseline'
+                        : 'Reset Incidents to Default'}
+                    </span>
+                  </button>
+                  {confirmReset && !isResetting && (
+                    <button
+                      onClick={() => setConfirmReset(false)}
+                      className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded-md border border-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2 text-xs text-slate-400">
                   <Cpu className="h-3.5 w-3.5 text-slate-500" />
-                  <span>CPU: {telemetry?.cpuTempC ?? 46.8}°C</span>
-                  <span className="text-slate-700">|</span>
-                  <span>RAM: {telemetry?.memoryUsageMb ?? 1180}MB</span>
+                  <span>
+                    {telemetry?.online
+                      ? `CPU: ${telemetry.cpuTempC}°C | RAM: ${telemetry.memoryUsageMb}MB`
+                      : 'Device Offline'}
+                  </span>
                 </div>
               </div>
             </div>

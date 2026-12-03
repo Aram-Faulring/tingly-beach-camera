@@ -24,7 +24,8 @@ export function Navbar({
   const servoAngle = telemetry?.servoAngles?.[0] ?? 0;
   const isServoAlert = servoAngle >= 90;
   const leds = telemetry?.ledState || { green: true, yellow: false, red: false };
-  const cpuTemp = telemetry?.cpuTempC ?? 46.8;
+  const isOnline = isSimulatedMode || Boolean(telemetry?.online);
+  const cpuTempDisplay = isOnline && telemetry?.cpuTempC ? `${telemetry.cpuTempC}°C` : '--°C';
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
@@ -57,7 +58,11 @@ export function Navbar({
                       telemetry?.online ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
                     }`}
                   />
-                  {telemetry?.online ? 'Live Edge Pi 4' : 'Edge Pi Offline'}
+                  {telemetry?.online
+                    ? telemetry.isSimulator
+                      ? 'Mac Simulator Online'
+                      : 'Live Edge Pi 4'
+                    : 'Edge Pi Offline'}
                 </span>
               )}
             </div>
@@ -78,8 +83,12 @@ export function Navbar({
             }`}
             title="SG90 Micro Servos (GPIO 12/13)"
           >
-            <RotateCw className={`h-3 w-3 ${isServoAlert ? 'text-rose-400 animate-spin' : 'text-slate-400'}`} />
-            <span>Servos: {servoAngle}° {isServoAlert ? '(ALERT FLAG)' : '(REST)'}</span>
+            <RotateCw
+              className={`h-3 w-3 ${isServoAlert ? 'text-rose-400 animate-spin' : 'text-slate-400'}`}
+            />
+            <span>
+              Servos: {servoAngle}° {isServoAlert ? '(ALERT FLAG)' : '(REST)'}
+            </span>
           </div>
 
           {/* LED Indicator */}
@@ -99,7 +108,15 @@ export function Navbar({
                     : 'bg-emerald-400 shadow-sm shadow-emerald-400'
                 }`}
               />
-              <span className={leds.red ? 'text-rose-300 font-bold' : leds.yellow ? 'text-amber-300' : 'text-emerald-300'}>
+              <span
+                className={
+                  leds.red
+                    ? 'text-rose-300 font-bold'
+                    : leds.yellow
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+                }
+              >
                 {leds.red ? 'RED' : leds.yellow ? 'YELLOW' : 'GREEN'}
               </span>
             </span>
@@ -111,13 +128,12 @@ export function Navbar({
             title="Raspberry Pi 4 CPU Temperature"
           >
             <Cpu className="h-3 w-3 text-indigo-400" />
-            <span>{cpuTemp}°C</span>
+            <span>{cpuTempDisplay}</span>
           </div>
         </div>
 
         {/* Action Controls: Simulated Mode Toggle, Refresh, Admin */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          {/* Simulated Mode Quick Switch */}
           <button
             onClick={onToggleSimulatedMode}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition shadow-sm ${
@@ -125,13 +141,14 @@ export function Navbar({
                 ? 'border-amber-500/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 ring-1 ring-amber-400/40'
                 : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
             }`}
-            title={isSimulatedMode ? 'Switch to Live Edge Pi feed' : 'Switch to Interactive Edge Simulator'}
+            title={
+              isSimulatedMode ? 'Switch to Live Edge Pi feed' : 'Switch to Interactive Edge Simulator'
+            }
           >
             <Zap className={`h-3.5 w-3.5 ${isSimulatedMode ? 'text-amber-400' : 'text-slate-400'}`} />
             <span>{isSimulatedMode ? 'Simulator Active' : 'Run Simulator'}</span>
           </button>
 
-          {/* Refresh Stream */}
           <button
             onClick={onRefresh}
             disabled={isRefreshing}
@@ -141,7 +158,6 @@ export function Navbar({
             <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-emerald-400' : ''}`} />
           </button>
 
-          {/* Admin Panel */}
           <button
             onClick={onOpenAdmin}
             className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition shadow-sm"

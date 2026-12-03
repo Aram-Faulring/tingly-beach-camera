@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getPendingDeviceCommands, clearDeviceCommands } from '@/lib/store';
+import { consumePendingDeviceCommands } from '@/lib/store';
 import { verifyDeviceKey } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
@@ -8,14 +8,11 @@ export async function GET(request: NextRequest) {
     return authError;
   }
 
-  const commands = getPendingDeviceCommands();
-  // Clear after delivering
-  const returned = [...commands];
-  clearDeviceCommands();
+  const commands = await consumePendingDeviceCommands();
 
   return NextResponse.json({
     success: true,
-    count: returned.length,
-    commands: returned,
+    count: commands.length,
+    commands,
   });
 }

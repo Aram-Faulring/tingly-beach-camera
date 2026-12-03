@@ -1,17 +1,44 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
+function getEnvSecret(name: string): string {
+  return (process.env[name] || '').trim();
+}
+
 function safeCompare(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
   const hashB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function extractDeviceKey(request: NextRequest, body?: Record<string, unknown>): string {
+  const raw =
+    request.headers.get('x-api-key') ||
+    (typeof body?.apiKey === 'string' ? body.apiKey : '');
+  return raw.trim();
+}
+
+function extractAdminPassword(request: NextRequest, body?: Record<string, unknown>): string {
+  const raw =
+    request.headers.get('x-admin-password') ||
+    (typeof body?.adminPassword === 'string' ? body.adminPassword : '');
+  return raw.trim();
+}
+
+export function isDeviceAuthenticated(
+  request: NextRequest,
+  body?: Record<string, unknown>
+): boolean {
+  const expectedKey = getEnvSecret('DEVICE_API_KEY');
+  const provided = extractDeviceKey(request, body);
+  return Boolean(expectedKey && provided && safeCompare(provided, expectedKey));
+}
+
 export function verifyDeviceKey(
   request: NextRequest,
   body?: Record<string, unknown>
 ): NextResponse | null {
-  const expectedKey = process.env.DEVICE_API_KEY;
+  const expectedKey = getEnvSecret('DEVICE_API_KEY');
   if (!expectedKey) {
     return NextResponse.json(
       { error: 'Server misconfiguration: DEVICE_API_KEY is not set' },
@@ -19,10 +46,7 @@ export function verifyDeviceKey(
     );
   }
 
-  const provided =
-    request.headers.get('x-api-key') ||
-    (typeof body?.apiKey === 'string' ? body.apiKey : '');
-
+  const provided = extractDeviceKey(request, body);
   if (!provided || !safeCompare(provided, expectedKey)) {
     return NextResponse.json({ error: 'Unauthorized device key' }, { status: 401 });
   }
@@ -34,7 +58,7 @@ export function verifyAdminPassword(
   request: NextRequest,
   body?: Record<string, unknown>
 ): NextResponse | null {
-  const expectedPassword = process.env.ADMIN_PASSWORD;
+  const expectedPassword = getEnvSecret('ADMIN_PASSWORD');
   if (!expectedPassword) {
     return NextResponse.json(
       { error: 'Server misconfiguration: ADMIN_PASSWORD is not set' },
@@ -42,10 +66,7 @@ export function verifyAdminPassword(
     );
   }
 
-  const provided =
-    request.headers.get('x-admin-password') ||
-    (typeof body?.adminPassword === 'string' ? body.adminPassword : '');
-
+  const provided = extractAdminPassword(request, body);
   if (!provided || !safeCompare(provided, expectedPassword)) {
     return NextResponse.json(
       { success: false, error: 'Unauthorized. Admin credentials required.' },
@@ -60,8 +81,8 @@ export function verifyDeviceOrAdmin(
   request: NextRequest,
   body?: Record<string, unknown>
 ): NextResponse | null {
-  const expectedDeviceKey = process.env.DEVICE_API_KEY;
-  const expectedAdminPwd = process.env.ADMIN_PASSWORD;
+  const expectedDeviceKey = getEnvSecret('DEVICE_API_KEY');
+  const expectedAdminPwd = getEnvSecret('ADMIN_PASSWORD');
 
   if (!expectedDeviceKey && !expectedAdminPwd) {
     return NextResponse.json(
@@ -70,16 +91,11 @@ export function verifyDeviceOrAdmin(
     );
   }
 
-  const deviceKey =
-    request.headers.get('x-api-key') ||
-    (typeof body?.apiKey === 'string' ? body.apiKey : '');
-  if (expectedDeviceKey && deviceKey && safeCompare(deviceKey, expectedDeviceKey)) {
+  if (isDeviceAuthenticated(request, body)) {
     return null;
   }
 
-  const adminPwd =
-    request.headers.get('x-admin-password') ||
-    (typeof body?.adminPassword === 'string' ? body.adminPassword : '');
+  const adminPwd = extractAdminPassword(request, body);
   if (expectedAdminPwd && adminPwd && safeCompare(adminPwd, expectedAdminPwd)) {
     return null;
   }
@@ -88,11 +104,15 @@ export function verifyDeviceOrAdmin(
 }
 
 export function isValidAdminPassword(candidate: unknown): boolean {
-  const expectedPassword = process.env.ADMIN_PASSWORD;
-  if (!expectedPassword || typeof candidate !== 'string' || !candidate) {
+  const expectedPassword = getEnvSecret('ADMIN_PASSWORD');
+  if (!expectedPassword || typeof candidate !== 'string') {
     return false;
   }
-  return safeCompare(candidate, expectedPassword);
+  const trimmed = candidate.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return safeCompare(trimmed, expectedPassword);
 }
 
 export function escapeHtml(value: unknown): string {

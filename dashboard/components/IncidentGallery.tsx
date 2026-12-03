@@ -129,8 +129,13 @@ export function IncidentGallery({
                 {/* Image Container */}
                 <div className="relative aspect-video w-full bg-slate-950 overflow-hidden">
                   <img
-                    src={incident.imageUrl}
+                    src={incident.imageUrl || '/placeholder.svg'}
                     alt={incident.title}
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith('/placeholder.svg')) {
+                        e.currentTarget.src = '/placeholder.svg';
+                      }
+                    }}
                     className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                   />
 

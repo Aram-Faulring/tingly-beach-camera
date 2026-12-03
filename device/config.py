@@ -1,14 +1,50 @@
 import os
 
+
+def _load_env_file(path):
+    """Best-effort loader for KEY=VALUE .env files without overriding existing env."""
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except OSError:
+        pass
+
+
+_load_env_file("/opt/tingley/.env")
+_load_env_file(os.path.join(os.path.dirname(__file__), ".env"))
+
 # Device & Location
 DEVICE_ID = os.getenv("DEVICE_ID", "tingley-pi4-01")
 LOCATION_NAME = "Tingley Beach - Albuquerque, NM"
 ZONE_NAME = "Children's & Model Boat Pond"
 
 # Cloud Dashboard API
-DASHBOARD_API_URL = os.getenv("DASHBOARD_API_URL", "https://tingly-beach-camera.vercel.app/api/alerts")
-API_KEY = os.getenv("DEVICE_API_KEY", "")
+DEFAULT_DASHBOARD_URL = "https://tingly-beach-camera-nj21.vercel.app"
+DASHBOARD_API_URL = os.getenv(
+    "DASHBOARD_API_URL", f"{DEFAULT_DASHBOARD_URL}/api/alerts"
+).strip()
+DASHBOARD_BASE_URL = (
+    DASHBOARD_API_URL[: -len("/api/alerts")]
+    if DASHBOARD_API_URL.endswith("/api/alerts")
+    else DASHBOARD_API_URL.rstrip("/")
+)
+DASHBOARD_TELEMETRY_URL = f"{DASHBOARD_BASE_URL}/api/telemetry"
+DASHBOARD_STREAM_URL = f"{DASHBOARD_BASE_URL}/api/stream"
+DASHBOARD_COMMANDS_URL = f"{DASHBOARD_BASE_URL}/api/commands"
+
+API_KEY = os.getenv("DEVICE_API_KEY", "").strip()
 HEARTBEAT_INTERVAL_SECONDS = 3600  # 1 hour baseline capture
+TELEMETRY_INTERVAL_SECONDS = 10    # Live telemetry & frame heartbeat interval
 
 # Hardware Pin Assignments (BCM numbering)
 # Breadboard connected to Pi 4 via GPIO breakout ribbon
@@ -41,5 +77,5 @@ MODEL_PATH = "/opt/tingley/models/yolov8n_wildlife_fishing.onnx"
 # Notification / Detection Categories
 TARGET_CLASSES = {
     "dead_animal": ["dead_duck", "dead_goose", "dead_fish", "dead_bird", "dead_animal"],
-    "illegal_fishing": ["fishing_rod", "fishing_net", "angler_restricted_zone"]
+    "illegal_fishing": ["fishing_rod", "fishing_net", "angler_restricted_zone"],
 }

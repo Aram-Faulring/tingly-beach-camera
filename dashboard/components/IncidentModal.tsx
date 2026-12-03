@@ -66,8 +66,13 @@ export function IncidentModal({ incident, onClose }: IncidentModalProps) {
           {/* Main Visual Display */}
           <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-black aspect-video flex items-center justify-center">
             <img
-              src={incident.imageUrl}
+              src={incident.imageUrl || '/placeholder.svg'}
               alt={incident.title}
+              onError={(e) => {
+                if (!e.currentTarget.src.endsWith('/placeholder.svg')) {
+                  e.currentTarget.src = '/placeholder.svg';
+                }
+              }}
               className="w-full h-full object-contain"
             />
 

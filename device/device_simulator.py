@@ -6,27 +6,47 @@ Simulates the full Raspberry Pi 4 Model B edge unit without physical hardware:
 - Virtual dual traffic light LED modules (Green/Yellow/Red)
 - Virtual Fresnel lens PIR motion sensor with timed interrupts
 - Simulated YOLOv8 edge inference classifier for Tingley Beach wildlife & violations
-- Cloud synchronization with Vercel Next.js dashboard
-- Real-time polling of cloud command queue (bidirectional actuator control)
-- Local HTTP REST server on port 8080 (zero-latency browser control & status)
+- Cloud synchronization with Vercel Next.js dashboard (/api/alerts, /api/telemetry, /api/stream)
+- Real-time authenticated polling of /api/commands (bidirectional actuator & capture control)
+- Local HTTP REST server on port 8080
 """
 
 import sys
 import os
 import time
 import json
-import base64
 import urllib.parse
-import threading
 from threading import Thread, Lock, Timer
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import requests
 
+
+def _load_env_file(path):
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except OSError:
+        pass
+
+
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_load_env_file(os.path.join(_BASE_DIR, ".env"))
+_load_env_file(os.path.join(os.path.dirname(_BASE_DIR), "dashboard", ".env.local"))
+
 # Cloud & Local Configuration
-VERCEL_DASHBOARD_URL = os.getenv("DASHBOARD_URL", "https://tingly-beach-camera-nj21.vercel.app")
+VERCEL_DASHBOARD_URL = os.getenv("DASHBOARD_URL", "https://tingly-beach-camera-nj21.vercel.app").rstrip("/")
 LOCAL_DASHBOARD_URL = "http://localhost:3000"
-COMMAND_QUEUE_URL = "https://api.restful-api.dev/objects/ff808181a09d98f701a1f6f5bf537d79"
-DEVICE_API_KEY = os.getenv("DEVICE_API_KEY", "")
+DEVICE_API_KEY = os.getenv("DEVICE_API_KEY", "").strip()
 DEVICE_ID = "tingley-mac-simulator"
 DEVICE_NAME = "Tingley Beach Sentinel Pi 4 (Mac Simulator)"
 LOCATION_NAME = "Tingley Beach - Albuquerque, NM"
@@ -42,7 +62,6 @@ C_CYAN = "\033[36m"
 C_MAGENTA = "\033[35m"
 C_BLUE = "\033[34m"
 
-# High-fidelity SVG captures matching the dashboard
 SVGS = {
     "dead_duck": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="100%" height="100%">
   <defs>
@@ -113,17 +132,18 @@ SVGS = {
 </svg>"""
 }
 
+
 def to_data_uri(svg_string: str) -> str:
     encoded = urllib.parse.quote(svg_string.strip())
     return f"data:image/svg+xml;utf8,{encoded}"
 
 
 class SimulatorHTTPHandler(BaseHTTPRequestHandler):
-    """Local HTTP endpoint on port 8080 supporting live browser communication."""
+    """Local HTTP endpoint on port 8080 supporting live browser/CLI inspection."""
     simulator = None
 
     def log_message(self, format, *args):
-        pass  # Suppress default noisy request logs
+        pass
 
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -168,7 +188,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(b'{"success": true, "state": "idle_0_deg"}')
-
         elif self.path == "/deploy":
             self.simulator.deploy_servos_alert()
             self.send_response(200)
@@ -176,7 +195,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(b'{"success": true, "state": "alert_180_deg"}')
-
         elif self.path == "/trigger":
             scenario = body.get("scenario", "dead_duck")
             incident = self.simulator.trigger_scenario(scenario)
@@ -185,7 +203,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(json.dumps({"success": True, "incident": incident}).encode("utf-8"))
-
         elif self.path == "/leds":
             color = body.get("ledColor", "green")
             self.simulator.set_leds(
@@ -198,7 +215,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(json.dumps({"success": True, "ledColor": color}).encode("utf-8"))
-
         elif self.path == "/pir":
             self.simulator.pulse_pir_motion()
             self.send_response(200)
@@ -206,7 +222,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(b'{"success": true, "motion": "pulsed_3s"}')
-
         elif self.path == "/auto":
             enabled = body.get("enabled", not self.simulator.auto_simulate)
             self.simulator.auto_simulate = enabled
@@ -215,7 +230,6 @@ class SimulatorHTTPHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.end_headers()
             self.wfile.write(json.dumps({"success": True, "autoSimulate": enabled}).encode("utf-8"))
-
         else:
             self.send_response(404)
             self.end_headers()
@@ -227,7 +241,6 @@ class TingleyDeviceSimulator:
         self.running = True
         self.start_time = time.time()
 
-        # Actuator and Sensor State
         self.servo_angles = [0, 0]
         self.led_state = {"green": True, "yellow": False, "red": False}
         self.pir_status = "idle"
@@ -236,17 +249,21 @@ class TingleyDeviceSimulator:
         self.cpu_usage = 20
         self.voltage = 5.12
         self.memory_mb = 1180
+        self.current_frame_key = "routine_day"
 
-        # Command Queue Tracking
-        self.last_command_ts = time.time() * 1000
         self.reset_timer = None
         self.auto_simulate = False
         self.auto_scenario_idx = 0
+        self._auth_warned = False
+
+    def _headers(self):
+        return {"Content-Type": "application/json", "x-api-key": DEVICE_API_KEY}
 
     def get_status_dict(self):
         uptime_hours = round((time.time() - self.start_time) / 3600.0, 2)
         return {
             "device": DEVICE_ID,
+            "deviceId": DEVICE_ID,
             "name": DEVICE_NAME,
             "online": True,
             "isSimulator": True,
@@ -254,6 +271,7 @@ class TingleyDeviceSimulator:
             "platform": "macOS (Apple Silicon/Intel)",
             "uptimeHours": uptime_hours,
             "servos": self.servo_angles,
+            "servoAngles": self.servo_angles,
             "servoAngle": self.servo_angles[0],
             "leds": self.led_state,
             "ledState": self.led_state,
@@ -263,9 +281,12 @@ class TingleyDeviceSimulator:
             "cpuTempC": self.cpu_temp,
             "cpuUsagePct": self.cpu_usage,
             "memoryUsageMb": self.memory_mb,
+            "memoryTotalMb": 4096,
+            "wifiSsid": "Mac-Dev-Loopback",
+            "wifiSignalDbm": -42,
             "voltageV": self.voltage,
             "lastHeartbeat": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "autoSimulate": self.auto_simulate
+            "autoSimulate": self.auto_simulate,
         }
 
     def print_banner(self):
@@ -273,8 +294,10 @@ class TingleyDeviceSimulator:
         print(f"{C_CYAN}{C_BOLD}     TINGLEY BEACH SENTINEL — HARDWARE DEVICE SIMULATOR (macOS){C_RESET}")
         print(f"{C_CYAN}{C_BOLD}========================================================================{C_RESET}")
         print(f" {C_GREEN}● LOCAL DAEMON:{C_RESET} http://localhost:{PORT} (REST & CORS Active)")
-        print(f" {C_GREEN}● CLOUD QUEUE:{C_RESET}  Polling every 1.2s for dashboard actuator commands")
+        print(f" {C_GREEN}● CLOUD QUEUE:{C_RESET}  Polling {VERCEL_DASHBOARD_URL}/api/commands")
         print(f" {C_GREEN}● CLOUD TARGET:{C_RESET} {VERCEL_DASHBOARD_URL}")
+        key_status = f"{C_GREEN}Loaded ({len(DEVICE_API_KEY)} chars){C_RESET}" if DEVICE_API_KEY else f"{C_RED}MISSING (set DEVICE_API_KEY){C_RESET}"
+        print(f" {C_GREEN}● DEVICE KEY:{C_RESET}   {key_status}")
         print(f"{C_CYAN}------------------------------------------------------------------------{C_RESET}")
         self.print_state()
         print(f"{C_CYAN}------------------------------------------------------------------------{C_RESET}")
@@ -286,14 +309,11 @@ class TingleyDeviceSimulator:
     def print_state(self):
         angle = self.servo_angles[0]
         servos_vis = f"{C_RED}[ 180° ALERT DEPLOYED ]{C_RESET}" if angle >= 90 else f"{C_GREEN}[ 0° REST / IDLE ]{C_RESET}"
-        
         g = f"{C_GREEN}● G{C_RESET}" if self.led_state["green"] else "○ G"
         y = f"{C_YELLOW}● Y{C_RESET}" if self.led_state["yellow"] else "○ Y"
         r = f"{C_RED}● R{C_RESET}" if self.led_state["red"] else "○ R"
         leds_vis = f"[{g} {y} {r}]"
-
         pir_vis = f"{C_YELLOW}TRIGGERED (HIGH){C_RESET}" if self.pir_status == "triggered" else f"{C_GREEN}IDLE (LOW){C_RESET}"
-
         print(f" {C_BOLD}Hardware Status:{C_RESET} Servos: {servos_vis}  LEDs: {leds_vis}  PIR: {pir_vis}")
 
     def reset_to_idle(self):
@@ -311,7 +331,6 @@ class TingleyDeviceSimulator:
             self.servo_angles = [180, 180]
             self.led_state = {"green": False, "yellow": False, "red": True}
             print(f"{C_RED}🚨 Virtual Servos DEPLOYED to 180° | LEDs set to RED (Alert Active){C_RESET}")
-            # Start 15s auto-reset
             if self.reset_timer and self.reset_timer.is_alive():
                 self.reset_timer.cancel()
             self.reset_timer = Timer(15.0, self._auto_reset_callback)
@@ -345,16 +364,32 @@ class TingleyDeviceSimulator:
 
         Thread(target=_pulse, daemon=True).start()
 
-    def trigger_scenario(self, scenario_key: str):
-        """Simulates full capture, inference, actuation, and cloud incident dispatch."""
-        logger_name = f"TRIGGER [{scenario_key.upper()}]"
-        print(f"\n{C_BOLD}▶ {logger_name} Processing Edge Event...{C_RESET}")
+    def push_live_frame(self, scenario_key=None, source="simulator"):
+        key = scenario_key or self.current_frame_key
+        image_uri = to_data_uri(SVGS.get(key, SVGS["routine_day"]))
+        payload = {
+            "deviceId": DEVICE_ID,
+            "source": source,
+            "capturedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "imageUrl": image_uri,
+        }
+        for base in (VERCEL_DASHBOARD_URL, LOCAL_DASHBOARD_URL):
+            try:
+                r = requests.post(f"{base}/api/stream", json=payload, headers=self._headers(), timeout=5)
+                if r.status_code in (200, 201):
+                    if base == VERCEL_DASHBOARD_URL:
+                        print(f"{C_GREEN}📸 Live frame pushed to {base}/api/stream{C_RESET}")
+                elif base == VERCEL_DASHBOARD_URL and r.status_code in (401, 403):
+                    print(f"{C_RED}✗ Stream push rejected ({r.status_code}): check DEVICE_API_KEY{C_RESET}")
+            except Exception:
+                pass
 
-        # 1. Turn LEDs to Yellow (Processing)
+    def trigger_scenario(self, scenario_key: str):
+        print(f"\n{C_BOLD}▶ TRIGGER [{scenario_key.upper()}] Processing Edge Event...{C_RESET}")
+        self.current_frame_key = scenario_key
         self.set_leds(green=False, yellow=True, red=False)
         time.sleep(0.4)
 
-        # 2. Build Scenario Definition
         scenarios = {
             "dead_duck": {
                 "type": "dead_wildlife",
@@ -422,19 +457,15 @@ class TingleyDeviceSimulator:
         }
 
         data = scenarios.get(scenario_key, scenarios["dead_duck"])
-        svg_content = SVGS.get(scenario_key, SVGS["dead_duck"])
-        image_uri = to_data_uri(svg_content)
+        image_uri = to_data_uri(SVGS.get(scenario_key, SVGS["dead_duck"]))
 
-        # 3. Physical / Virtual Actuation
         if data["servos"]:
             self.deploy_servos_alert()
         else:
             self.reset_to_idle()
 
-        # 4. Create Incident Payload
         incident_id = f"sim-{int(time.time() * 1000) % 1000000}"
         payload = {
-            "apiKey": DEVICE_API_KEY,
             "id": incident_id,
             "deviceId": DEVICE_ID,
             "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -456,8 +487,8 @@ class TingleyDeviceSimulator:
             "notes": "Generated by Tingley Beach Sentinel macOS Hardware Device Simulator."
         }
 
-        # 5. Dispatch to Cloud Dashboard & Local Dashboard
         Thread(target=self._dispatch_incident, args=(payload,), daemon=True).start()
+        Thread(target=self.push_live_frame, kwargs={"scenario_key": scenario_key, "source": "simulator"}, daemon=True).start()
         return payload
 
     def _dispatch_incident(self, payload):
@@ -465,83 +496,75 @@ class TingleyDeviceSimulator:
             f"{VERCEL_DASHBOARD_URL}/api/alerts",
             f"{LOCAL_DASHBOARD_URL}/api/alerts"
         ]
-        headers = {"Content-Type": "application/json", "x-api-key": DEVICE_API_KEY}
-
         for ep in endpoints:
             try:
-                r = requests.post(ep, json=payload, headers=headers, timeout=5)
+                r = requests.post(ep, json=payload, headers=self._headers(), timeout=5)
                 if r.status_code in (200, 201):
                     print(f"{C_GREEN}✓ Incident uploaded to dashboard ({ep}) [HTTP {r.status_code}]{C_RESET}")
-            except Exception:
-                # Endpoint unreachable (e.g. local 3000 offline)
-                pass
+                elif ep.startswith(VERCEL_DASHBOARD_URL):
+                    print(f"{C_RED}✗ Incident upload failed ({ep}) [HTTP {r.status_code}]: {r.text[:200]}{C_RESET}")
+            except Exception as e:
+                if ep.startswith(VERCEL_DASHBOARD_URL):
+                    print(f"{C_RED}✗ Unable to reach {ep}: {e}{C_RESET}")
 
     def sync_telemetry_cloud(self):
-        """Dispatches live device simulator vitals to dashboard telemetry API."""
         status = self.get_status_dict()
         endpoints = [
             f"{VERCEL_DASHBOARD_URL}/api/telemetry",
             f"{LOCAL_DASHBOARD_URL}/api/telemetry"
         ]
-        headers = {"Content-Type": "application/json", "x-api-key": DEVICE_API_KEY}
-
         for ep in endpoints:
             try:
-                requests.post(ep, json=status, headers=headers, timeout=3)
+                r = requests.post(ep, json=status, headers=self._headers(), timeout=3)
+                if ep.startswith(VERCEL_DASHBOARD_URL) and r.status_code in (401, 403, 500) and not self._auth_warned:
+                    self._auth_warned = True
+                    print(f"{C_RED}✗ Telemetry auth failed ({ep}) [HTTP {r.status_code}]: check DEVICE_API_KEY{C_RESET}")
             except Exception:
                 pass
 
     def start_cloud_command_poller(self):
-        """Polls cloud command queue for buttons pressed in Vercel Admin Panel."""
         def _poller():
             while self.running:
-                try:
-                    r = requests.get(COMMAND_QUEUE_URL, timeout=3)
-                    if r.status_code == 200:
-                        payload = r.json()
-                        data = payload.get("data", {})
-                        ts = data.get("timestamp", 0)
-
-                        if ts > self.last_command_ts:
-                            self.last_command_ts = ts
-                            cmd = data.get("command")
-                            print(f"\n{C_MAGENTA}⚡ [CLOUD QUEUE] Received Remote Actuator Command: {cmd}{C_RESET}")
-
-                            if cmd == "reset_servos":
-                                self.reset_to_idle()
-                            elif cmd == "deploy_servos":
-                                self.deploy_servos_alert()
-                            elif cmd == "set_leds":
-                                color = data.get("ledColor", "green")
-                                self.set_leds(
-                                    green=(color == "green"),
-                                    yellow=(color == "yellow"),
-                                    red=(color == "red")
-                                )
-                            elif cmd == "capture_now":
-                                self.trigger_scenario("dead_duck")
-
-                except Exception:
-                    pass
-                time.sleep(1.2)
+                if DEVICE_API_KEY:
+                    for base in (VERCEL_DASHBOARD_URL, LOCAL_DASHBOARD_URL):
+                        try:
+                            r = requests.get(f"{base}/api/commands", headers=self._headers(), timeout=3)
+                            if r.status_code == 200:
+                                for item in r.json().get("commands", []):
+                                    cmd = item.get("command")
+                                    params = item.get("params") or {}
+                                    print(f"\n{C_MAGENTA}⚡ [CLOUD QUEUE] Received Remote Command: {cmd}{C_RESET}")
+                                    if cmd == "reset_servos":
+                                        self.reset_to_idle()
+                                    elif cmd == "deploy_servos":
+                                        self.deploy_servos_alert()
+                                    elif cmd == "set_leds":
+                                        color = params.get("ledColor", "green")
+                                        self.set_leds(
+                                            green=(color == "green"),
+                                            yellow=(color == "yellow"),
+                                            red=(color == "red")
+                                        )
+                                    elif cmd == "capture_now":
+                                        self.push_live_frame(source="manual_capture")
+                        except Exception:
+                            pass
+                time.sleep(2.0)
 
         Thread(target=_poller, daemon=True).start()
 
     def start_heartbeat_loop(self):
-        """Periodically syncs vitals every 3.5 seconds and runs auto-simulate if enabled."""
         def _loop():
             counter = 0
             scenarios = ["dead_duck", "illegal_fishing", "dead_fish", "dead_goose", "routine_day"]
             while self.running:
                 time.sleep(3.5)
-                # Jitter vitals slightly
                 self.cpu_temp = round(46.0 + (counter % 5) * 0.25, 1)
                 self.cpu_usage = 18 + (counter % 6) * 2
                 self.voltage = round(5.11 + ((counter % 3) * 0.01), 2)
                 self.sync_telemetry_cloud()
                 counter += 1
 
-                # If auto-simulation is enabled, trigger scenario every ~18 seconds
                 if self.auto_simulate and counter % 5 == 0:
                     scenario = scenarios[self.auto_scenario_idx % len(scenarios)]
                     self.auto_scenario_idx += 1
@@ -551,7 +574,6 @@ class TingleyDeviceSimulator:
         Thread(target=_loop, daemon=True).start()
 
     def run_cli_loop(self):
-        """Interactive keyboard handler for terminal control."""
         self.print_banner()
 
         if not sys.stdin.isatty():
@@ -622,7 +644,6 @@ def main():
     simulator = TingleyDeviceSimulator()
     SimulatorHTTPHandler.simulator = simulator
 
-    # Start local HTTP server on port 8080
     try:
         server = HTTPServer(("0.0.0.0", PORT), SimulatorHTTPHandler)
         server_thread = Thread(target=server.serve_forever, daemon=True)
@@ -630,14 +651,10 @@ def main():
     except Exception as e:
         print(f"{C_RED}Warning: Port {PORT} already bound or restricted: {e}{C_RESET}")
 
-    # Start background polling and telemetry heartbeat
     simulator.start_cloud_command_poller()
     simulator.start_heartbeat_loop()
-
-    # Initial sync to announce simulator presence
     simulator.sync_telemetry_cloud()
-
-    # Run foreground CLI interaction
+    simulator.push_live_frame(source="simulator")
     simulator.run_cli_loop()
 
 

@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getTelemetry, updateTelemetry } from '@/lib/store';
-import { verifyDeviceOrAdmin } from '@/lib/auth';
+import {
+  getTelemetry,
+  updateTelemetry,
+  setLiveFrame,
+  sanitizeImageUrl,
+} from '@/lib/store';
+import { verifyDeviceOrAdmin, isDeviceAuthenticated } from '@/lib/auth';
 
 export async function GET() {
   return NextResponse.json({
     success: true,
-    telemetry: getTelemetry(),
+    telemetry: await getTelemetry(),
   });
 }
 
@@ -17,8 +22,9 @@ export async function POST(request: NextRequest) {
       return authError;
     }
 
+    const isDevice = isDeviceAuthenticated(request, body);
     const allowedUpdates: Record<string, unknown> = {};
-    const stringFields = ['powerSource', 'wifiSsid'] as const;
+    const stringFields = ['deviceId', 'name', 'powerSource', 'wifiSsid'] as const;
     const numberFields = [
       'uptimeHours',
       'voltageV',
@@ -29,16 +35,28 @@ export async function POST(request: NextRequest) {
       'wifiSignalDbm',
     ] as const;
 
-    if (typeof body.online === 'boolean') allowedUpdates.online = body.online;
+    if (typeof body.online === 'boolean' && isDevice) {
+      allowedUpdates.online = body.online;
+    }
+    if (typeof body.isSimulator === 'boolean') {
+      allowedUpdates.isSimulator = body.isSimulator;
+    }
     for (const field of stringFields) {
-      if (typeof body[field] === 'string') allowedUpdates[field] = body[field];
+      if (typeof body[field] === 'string' && body[field].trim()) {
+        allowedUpdates[field] = body[field].trim();
+      }
     }
     for (const field of numberFields) {
       if (typeof body[field] === 'number' && Number.isFinite(body[field])) {
         allowedUpdates[field] = body[field];
       }
     }
-    if (body.cameraStatus === 'ready' || body.cameraStatus === 'capturing' || body.cameraStatus === 'error') {
+    if (
+      body.cameraStatus === 'ready' ||
+      body.cameraStatus === 'capturing' ||
+      body.cameraStatus === 'error' ||
+      body.cameraStatus === 'offline'
+    ) {
       allowedUpdates.cameraStatus = body.cameraStatus;
     }
     if (body.pirSensorStatus === 'idle' || body.pirSensorStatus === 'triggered') {
@@ -47,7 +65,9 @@ export async function POST(request: NextRequest) {
     if (
       Array.isArray(body.servoAngles) &&
       body.servoAngles.length === 2 &&
-      body.servoAngles.every((a: unknown) => typeof a === 'number' && Number.isFinite(a) && a >= 0 && a <= 180)
+      body.servoAngles.every(
+        (a: unknown) => typeof a === 'number' && Number.isFinite(a) && a >= 0 && a <= 180
+      )
     ) {
       allowedUpdates.servoAngles = body.servoAngles as [number, number];
     }
@@ -58,12 +78,28 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const updated = updateTelemetry(allowedUpdates);
+    const updated = await updateTelemetry(allowedUpdates, { touchHeartbeat: isDevice });
+
+    if (body.frameUrl || body.imageBase64) {
+      const sanitizedFrame = sanitizeImageUrl(body.frameUrl || body.imageBase64, 2_000_000);
+      if (sanitizedFrame !== '/placeholder.svg') {
+        await setLiveFrame({
+          imageUrl: sanitizedFrame,
+          capturedAt: new Date().toISOString(),
+          deviceId: updated.deviceId,
+          source: body.isSimulator ? 'simulator' : 'pi_camera',
+        });
+      }
+    }
+
     return NextResponse.json({
       success: true,
       telemetry: updated,
     });
   } catch (error) {
-    return NextResponse.json({ error: 'Failed to update telemetry', details: String(error) }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Failed to update telemetry', details: String(error) },
+      { status: 500 }
+    );
   }
 }
