@@ -280,10 +280,6 @@ class TingleyBeachSentinelDaemon:
     def handle_motion_event(self):
         Thread(target=self._process_event, args=("pir_motion",)).start()
 
-    def handle_hourly_timer(self):
-        logger.info("Hourly timer tick: Executing baseline environmental check.")
-        self._process_event(trigger_type="hourly_timer")
-
     def _auto_reset(self):
         logger.info("Auto-reset timer expired: Returning actuators to 0° (Green Idle)")
         self.gpio.reset_to_idle()
@@ -402,16 +398,10 @@ class TingleyBeachSentinelDaemon:
             time.sleep(2.0)
 
     def run(self):
-        logger.info("Tingley Sentinel Daemon is LIVE. Listening for PIR interrupts and hourly ticks...")
-        last_hourly_check = time.time()
+        logger.info("Tingley Sentinel Daemon is LIVE. Listening for PIR motion interrupts...")
 
         try:
             while self.running:
-                now = time.time()
-                if now - last_hourly_check >= HEARTBEAT_INTERVAL_SECONDS:
-                    last_hourly_check = now
-                    self.handle_hourly_timer()
-
                 time.sleep(1.0)
         except KeyboardInterrupt:
             logger.info("Stopping daemon service...")
