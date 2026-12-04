@@ -428,8 +428,7 @@ class TingleyBeachSentinelDaemon:
 
             self.camera_status = "ready"
             self._push_frame_file(frame_path, source="pi_camera")
-            if result["detected"]:
-                self._sync_to_cloud(frame_path, result, trigger_type)
+            self._sync_to_cloud(frame_path, result, trigger_type)
             self._prune_old_captures()
             self.push_telemetry()
         except Exception as e:
