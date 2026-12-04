@@ -330,12 +330,11 @@ class TingleyBeachSentinelDaemon:
         except Exception as e:
             logger.debug(f"Telemetry push error: {e}")
 
-    def push_live_frame(self, source="pi_camera"):
-        """Captures a compressed snapshot and pushes it to /api/stream."""
-        if not API_KEY:
+    def _push_frame_file(self, frame_path, source="pi_camera"):
+        """Uploads a captured JPEG file to /api/stream."""
+        if not API_KEY or not frame_path:
             return
         try:
-            frame_path = self.camera.capture_frame(overwrite_latest=True)
             jpeg_bytes = self.camera.read_compressed_jpeg_bytes(frame_path)
             if not jpeg_bytes:
                 return
@@ -351,6 +350,36 @@ class TingleyBeachSentinelDaemon:
                 logger.warning(f"Live frame push failed HTTP {resp.status_code}: {resp.text[:200]}")
         except Exception as e:
             logger.debug(f"Live frame push error: {e}")
+
+    def push_live_frame(self, source="pi_camera"):
+        """Captures a compressed snapshot and pushes it to /api/stream."""
+        if not API_KEY:
+            return
+        try:
+            frame_path = self.camera.capture_frame(overwrite_latest=True)
+            self._push_frame_file(frame_path, source=source)
+        except Exception as e:
+            logger.debug(f"Live frame capture error: {e}")
+
+    def _prune_old_captures(self, max_files=50):
+        """Keeps only the newest local capture JPEGs to prevent filling the SD card."""
+        try:
+            capture_dir = self.camera.capture_dir
+            files = [
+                os.path.join(capture_dir, f)
+                for f in os.listdir(capture_dir)
+                if f.endswith(".jpg") and f != "latest_live.jpg"
+            ]
+            if len(files) <= max_files:
+                return
+            files.sort(key=os.path.getmtime, reverse=True)
+            for old_path in files[max_files:]:
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def _telemetry_and_stream_loop(self):
         """Sends lightweight heartbeat and flushes cloud logs every 10s."""
@@ -397,8 +426,10 @@ class TingleyBeachSentinelDaemon:
                 self.gpio.reset_to_idle()
 
             self.camera_status = "ready"
+            self._push_frame_file(frame_path, source="pi_camera")
             if result["detected"]:
                 self._sync_to_cloud(frame_path, result, trigger_type)
+            self._prune_old_captures()
             self.push_telemetry()
         except Exception as e:
             logger.error(f"Error during event processing: {e}", exc_info=True)
