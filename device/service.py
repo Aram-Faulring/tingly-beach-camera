@@ -28,6 +28,7 @@ from config import (
     DASHBOARD_COMMANDS_URL,
     DASHBOARD_LOGS_URL,
     API_KEY,
+    CAPTURE_DIR,
     HEARTBEAT_INTERVAL_SECONDS,
     TELEMETRY_INTERVAL_SECONDS,
 )
@@ -364,7 +365,7 @@ class TingleyBeachSentinelDaemon:
     def _prune_old_captures(self, max_files=50):
         """Keeps only the newest local capture JPEGs to prevent filling the SD card."""
         try:
-            capture_dir = self.camera.capture_dir
+            capture_dir = CAPTURE_DIR
             files = [
                 os.path.join(capture_dir, f)
                 for f in os.listdir(capture_dir)
