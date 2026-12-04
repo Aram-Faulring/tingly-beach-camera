@@ -178,7 +178,7 @@ export function LiveCameraFeed({
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-400">Wi-Fi Network</span>
+              <span className="text-slate-400">Network</span>
               <span className="font-mono text-slate-300 truncate max-w-[160px]">
                 {isOnline ? telemetry?.wifiSsid || 'Connected' : 'Disconnected'}
               </span>

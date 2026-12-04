@@ -1,6 +1,6 @@
 """
 AI Inference Controller for Tingley Beach Camera Sentinel
-Uses Gemini Vision (gemini-2.5-flash) over HTTPS when GEMINI_API_KEY is configured,
+Uses Gemini Vision (gemini-3.5-flash-lite) over HTTPS when GEMINI_API_KEY is configured,
 or local ONNXRuntime when a trained model is present.
 Never fabricates false-positive wildlife/fishing alerts when unconfigured.
 """
@@ -15,7 +15,7 @@ from config import MODEL_PATH, CONFIDENCE_THRESHOLD
 logger = logging.getLogger("TingleyInference")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
 VISION_PROMPT = """You are the wildlife & park compliance vision analyzer for Tingley Beach (Albuquerque, NM).
 Inspect this camera frame and classify what is actually visible.

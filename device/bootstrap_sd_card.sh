@@ -37,44 +37,49 @@ echo "✓ Enabled SSH ($BOOT_DIR/ssh)"
 echo 'pi:$6$rounds=4096$TingleySalt$Z3FqZkWVpIuX3k4b5uQJ7a5o9mNqR9vL4m8x9y7z2a1b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3' > "$BOOT_DIR/userconf.txt"
 echo "✓ Created default user 'pi' ($BOOT_DIR/userconf.txt)"
 
-# 3. Prompt for Wi-Fi credentials
-echo ""
-read -rp "Enter your Wi-Fi SSID (Network Name): " WIFI_SSID
-read -rsp "Enter your Wi-Fi Password: " WIFI_PASS
-echo ""
-
-# Raspberry Pi OS Bookworm NetworkManager configuration
+# 3. Configure Ethernet-only (DHCP for macOS Internet Sharing) & Disable Wi-Fi
 mkdir -p "$BOOT_DIR/system-connections"
-cat <<EOF > "$BOOT_DIR/system-connections/tingley-wifi.nmconnection"
+rm -f "$BOOT_DIR/system-connections/tingley-wifi.nmconnection"
+
+cat <<EOF > "$BOOT_DIR/system-connections/tingley-eth0.nmconnection"
 [connection]
-id=TingleyWiFi
+id=TingleyEthernet
 uuid=$(uuidgen)
-type=wifi
-interface-name=wlan0
+type=ethernet
+interface-name=eth0
+autoconnect=true
+autoconnect-retries=0
 
-[wifi]
-mode=infrastructure
-ssid=$WIFI_SSID
-
-[wifi-security]
-auth-alg=open
-key-mgmt=wpa-psk
-psk=$WIFI_PASS
+[ethernet]
 
 [ipv4]
 method=auto
+dhcp-timeout=15
 
 [ipv6]
 addr-gen-mode=default
 method=auto
 EOF
 
-chmod 600 "$BOOT_DIR/system-connections/tingley-wifi.nmconnection"
-echo "✓ Saved Wi-Fi configuration for '$WIFI_SSID'"
+chmod 600 "$BOOT_DIR/system-connections/tingley-eth0.nmconnection"
+echo "✓ Configured Ethernet DHCP (eth0, infinite retries) at $BOOT_DIR/system-connections/tingley-eth0.nmconnection"
+
+if [ -f "$BOOT_DIR/config.txt" ]; then
+  if ! grep -q "^dtoverlay=disable-wifi" "$BOOT_DIR/config.txt"; then
+    printf "\n[all]\n# Disable onboard Wi-Fi (Ethernet-only via Mac Internet Sharing)\ndtoverlay=disable-wifi\n" >> "$BOOT_DIR/config.txt"
+    echo "✓ Added dtoverlay=disable-wifi to $BOOT_DIR/config.txt"
+  else
+    echo "✓ dtoverlay=disable-wifi already present in $BOOT_DIR/config.txt"
+  fi
+fi
 
 echo ""
 echo "======================================================="
-echo " SD Card is Ready! Eject the card, insert into the Pi, "
-echo " and connect via SSH:                                  "
-echo "   ssh pi@tingley-cam.local (Password: tingley2026)   "
+echo " SD Card is Ready (Ethernet-Only Mode)!                "
+echo " 1. Eject the card and insert it into the Pi.          "
+echo " 2. Connect Ethernet between the Pi and your Mac.      "
+echo " 3. On macOS: System Settings -> General -> Sharing -> "
+echo "    enable Internet Sharing (Wi-Fi -> your Ethernet).  "
+echo " 4. Connect via SSH:                                   "
+echo "      ssh pi@tinglybeachcamera.local                   "
 echo "======================================================="

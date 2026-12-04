@@ -9,6 +9,7 @@ and authenticated command polling for real-time actuator control.
 import hmac
 import time
 import os
+import socket
 import base64
 import subprocess
 import requests
@@ -90,8 +91,51 @@ _cloud_log_handler = CloudLogHandler()
 logging.getLogger().addHandler(_cloud_log_handler)
 
 
+def _read_network_status():
+    """Returns active network label (Ethernet vs Wi-Fi) and signal dBm for telemetry."""
+    default_iface = ""
+    try:
+        res = subprocess.run(
+            ["ip", "-4", "route", "show", "default"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=1,
+        )
+        if res.returncode == 0 and res.stdout:
+            tokens = res.stdout.decode("utf-8").split()
+            if "dev" in tokens:
+                idx = tokens.index("dev")
+                if idx + 1 < len(tokens):
+                    default_iface = tokens[idx + 1].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    # Prefer wired Ethernet whenever the default route or eth0 carrier is up
+    if default_iface.startswith(("eth", "en")) or default_iface == "":
+        eth_iface = default_iface if default_iface.startswith(("eth", "en")) else "eth0"
+        try:
+            with open(f"/sys/class/net/{eth_iface}/carrier", "r", encoding="utf-8") as f:
+                if f.read().strip() == "1":
+                    return f"Ethernet ({eth_iface})", 0
+        except OSError:
+            pass
+        if default_iface.startswith(("eth", "en")):
+            return f"Ethernet ({default_iface})", 0
+
+    try:
+        res = subprocess.run(["iwgetid", "-r"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
+        if res.returncode == 0 and res.stdout:
+            ssid = res.stdout.decode("utf-8").strip()
+            if ssid:
+                return ssid, -56
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    return "Connected", 0
+
+
 def _read_pi_system_metrics():
-    """Reads live Raspberry Pi CPU temp, load, memory, uptime, and Wi-Fi metrics."""
+    """Reads live Raspberry Pi CPU temp, load, memory, uptime, and network metrics."""
     cpu_temp = 45.0
     try:
         with open("/sys/class/thermal/thermal_zone0/temp", "r", encoding="utf-8") as f:
@@ -129,13 +173,7 @@ def _read_pi_system_metrics():
     except (OSError, ValueError):
         pass
 
-    wifi_ssid = "Connected"
-    try:
-        res = subprocess.run(["iwgetid", "-r"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
-        if res.returncode == 0 and res.stdout:
-            wifi_ssid = res.stdout.decode("utf-8").strip() or "Connected"
-    except (OSError, subprocess.SubprocessError):
-        pass
+    network_label, signal_dbm = _read_network_status()
 
     return {
         "uptimeHours": uptime_hours,
@@ -143,7 +181,8 @@ def _read_pi_system_metrics():
         "cpuUsagePct": cpu_pct,
         "memoryUsageMb": mem_used_mb,
         "memoryTotalMb": mem_total_mb,
-        "wifiSsid": wifi_ssid,
+        "wifiSsid": network_label,
+        "wifiSignalDbm": signal_dbm,
     }
 
 
@@ -260,7 +299,7 @@ class TingleyBeachSentinelDaemon:
     def _run_local_server(self):
         try:
             server = HTTPServer(("0.0.0.0", 8080), LocalCommandHandler)
-            logger.info("Local HTTP control server active on port 8080 (http://tingley-cam.local:8080)")
+            logger.info(f"Local HTTP control server active on port 8080 (http://{socket.gethostname()}.local:8080)")
             server.serve_forever()
         except Exception as e:
             logger.warning(f"Local server error: {e}")
@@ -278,7 +317,6 @@ class TingleyBeachSentinelDaemon:
             "isSimulator": False,
             "powerSource": "AC Wall Adapter (USB-C 5V / 3A)",
             "voltageV": 5.12,
-            "wifiSignalDbm": -56,
             "cameraStatus": self.camera_status,
             "pirSensorStatus": pir_status,
             "servoAngles": [angle, angle],
